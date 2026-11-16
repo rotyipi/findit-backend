@@ -1,0 +1,133 @@
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.orm import Session
+from datetime import datetime, timedelta
+import os, uuid
+
+
+from database import get_db, engine, Base
+import models, schemas, auth, ai
+
+
+Base.metadata.create_all(bind=engine)
+app = FastAPI(title="FIND IT API")
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+os.makedirs("uploads", exist_ok=True)
+
+
+@app.post("/api/v1/auth/register")
+def register(user_in: schemas.UserRegister, db: Session = Depends(get_db)):
+    if db.query(models.User).filter(models.User.email == user_in.email).first():
+        raise HTTPException(400, "ERR-4001: メールアドレスが既に登録されています")
+    user = models.User(email=user_in.email, password_hash=auth.hash_password(user_in.password), name=user_in.name)
+    db.add(user)
+    db.commit()
+    return {"message": "ユーザー登録が完了しました"}
+
+
+@app.post("/api/v1/auth/login")
+def login(login_in: schemas.LoginRequest, db: Session = Depends(get_db)):
+    user = db.query(models.User).filter(models.User.email == login_in.email).first()
+    if not user or not auth.verify_password(login_in.password, user.password_hash):
+        raise HTTPException(401, "ERR-4010: メールアドレスまたはパスワードが正しくありません")
+    
+    otp_code = auth.generate_otp()
+    otp_entry = models.Otp(user_id=user.user_id, otp_code=otp_code, expires_at=datetime.utcnow() + timedelta(minutes=5))
+    db.add(otp_entry)
+    db.commit()
+    
+    print(f"\n[MAIL OTP SENT] Destination: {user.email} | OTP Code: {otp_code}\n")
+    return {"status": "OTP_REQUIRED", "userId": user.user_id, "message": "登録メールアドレスに認証コードを送信しました"}
+
+
+@app.post("/api/v1/auth/verify-otp")
+def verify_otp(verify_in: schemas.OtpVerifyRequest, db: Session = Depends(get_db)):
+    otp = db.query(models.Otp).filter(
+        models.Otp.user_id == verify_in.userId,
+        models.Otp.otp_code == verify_in.otpCode,
+        models.Otp.is_used == False,
+        models.Otp.expires_at > datetime.utcnow()
+    ).first()
+    
+    if not otp:
+        raise HTTPException(400, "ERR-4011: 認証コードが無効または期限切れです")
+    
+    otp.is_used = True
+    db.commit()
+    
+    user = db.query(models.User).filter(models.User.user_id == verify_in.userId).first()
+    token = auth.create_access_token({"sub": str(user.user_id), "email": user.email})
+    return {"status": "SUCCESS", "accessToken": token, "tokenType": "bearer", "user": {"id": user.user_id, "name": user.name}}
+
+
+@app.post("/api/v1/items")
+async def create_item(
+    item_type: str = Form(...),
+    name: str = Form(...),
+    category: str = Form(...),
+    event_datetime: str = Form(...),
+    location: str = Form(...),
+    user_id: int = Form(...),
+    color: str = Form(None),
+    description: str = Form(None),
+    image: UploadFile = File(None),
+    db: Session = Depends(get_db)
+):
+    date_str = datetime.now().strftime("%Y%m%d")
+    count = db.query(models.Item).filter(models.Item.public_id.like(f"{item_type}-{date_str}-%")).count() + 1
+    public_id = f"{item_type}-{date_str}-{count:04d}"
+
+
+    img_path, img_bytes = None, None
+    if image:
+        img_bytes = await image.read()
+        filename = f"{uuid.uuid4()}_{image.filename}"
+        img_path = os.path.join("uploads", filename)
+        with open(img_path, "wb") as f:
+            f.write(img_bytes)
+
+
+    new_item = models.Item(
+        public_id=public_id, user_id=user_id, item_type=item_type, name=name,
+        category=category, color=color, description=description,
+        event_datetime=datetime.fromisoformat(event_datetime), location=location, image_path=img_path
+    )
+    db.add(new_item)
+    db.commit()
+    db.refresh(new_item)
+
+
+    feat_json = ai.extract_hsv_features(img_bytes) if img_bytes else None
+    feat = models.ItemFeature(item_id=new_item.item_id, embedding_json=feat_json, processing_status="COMPLETED")
+    db.add(feat)
+    db.commit()
+
+
+    opp_type = "FOUND" if item_type == "LOST" else "LOST"
+    opp_items = db.query(models.Item).filter(models.Item.item_type == opp_type, models.Item.status == "ACTIVE").all()
+    
+    for opp in opp_items:
+        opp_feat = db.query(models.ItemFeature).filter(models.ItemFeature.item_id == opp.item_id).first()
+        lost = new_item if item_type == "LOST" else opp
+        found = opp if item_type == "LOST" else new_item
+        lost_f = feat if item_type == "LOST" else opp_feat
+        found_f = opp_feat if item_type == "LOST" else feat
+
+
+        score, sim, reasons = ai.calculate_match(lost, found, lost_f, found_f)
+        if score >= 0.2:
+            match_rec = models.Match(lost_item_id=lost.item_id, found_item_id=found.item_id, image_similarity=sim, total_score=score, match_reason=reasons)
+            db.merge(match_rec)
+    
+    db.commit()
+    return {"publicId": public_id, "itemId": new_item.item_id}

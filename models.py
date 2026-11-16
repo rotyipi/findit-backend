@@ -1,0 +1,97 @@
+from sqlalchemy import Column, BigInteger, String, Text, DateTime, ForeignKey, Boolean, Numeric
+from sqlalchemy.orm import relationship
+from datetime import datetime
+from database import Base
+
+
+class User(Base):
+    __tablename__ = "users"
+
+
+    user_id = Column(BigInteger, primary_key=True, index=True, autoincrement=True)
+    email = Column(String(255), unique=True, nullable=False, index=True)
+    password_hash = Column(String(255), nullable=False)
+    name = Column(String(50), nullable=False)
+    role = Column(String(20), nullable=False, default="USER")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+    items = relationship("Item", back_populates="user", cascade="all, delete-orphan")
+    otps = relationship("Otp", back_populates="user", cascade="all, delete-orphan")
+
+
+
+
+class Otp(Base):
+    __tablename__ = "otps"
+
+
+    otp_id = Column(BigInteger, primary_key=True, autoincrement=True)
+    user_id = Column(BigInteger, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False)
+    otp_code = Column(String(6), nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    is_used = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+    user = relationship("User", back_populates="otps")
+
+
+
+
+class Item(Base):
+    __tablename__ = "items"
+
+
+    item_id = Column(BigInteger, primary_key=True, autoincrement=True)
+    public_id = Column(String(30), unique=True, nullable=False, index=True)
+    user_id = Column(BigInteger, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False)
+    item_type = Column(String(10), nullable=False)  # 'LOST' or 'FOUND'
+    name = Column(String(50), nullable=False)
+    category = Column(String(30), nullable=False)
+    color = Column(String(20), nullable=True)
+    description = Column(Text, nullable=True)
+    event_datetime = Column(DateTime, nullable=False)
+    location = Column(String(100), nullable=False)
+    image_path = Column(String(255), nullable=True)
+    status = Column(String(15), default="ACTIVE", nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+    user = relationship("User", back_populates="items")
+    feature = relationship("ItemFeature", back_populates="item", uselist=False, cascade="all, delete-orphan")
+
+
+
+
+class ItemFeature(Base):
+    __tablename__ = "item_features"
+
+
+    feature_id = Column(BigInteger, primary_key=True, autoincrement=True)
+    item_id = Column(BigInteger, ForeignKey("items.item_id", ondelete="CASCADE"), unique=True, nullable=False)
+    predicted_category = Column(String(30), nullable=True)
+    predicted_color = Column(String(20), nullable=True)
+    embedding_json = Column(Text, nullable=True)
+    processing_status = Column(String(15), default="PENDING", nullable=False)
+    processed_at = Column(DateTime, nullable=True)
+
+
+    item = relationship("Item", back_populates="feature")
+
+
+
+
+class Match(Base):
+    __tablename__ = "matches"
+
+
+    match_id = Column(BigInteger, primary_key=True, autoincrement=True)
+    lost_item_id = Column(BigInteger, ForeignKey("items.item_id", ondelete="CASCADE"), nullable=False)
+    found_item_id = Column(BigInteger, ForeignKey("items.item_id", ondelete="CASCADE"), nullable=False)
+    image_similarity = Column(Numeric(5, 4), default=0.0000)
+    total_score = Column(Numeric(5, 4), nullable=False, default=0.0000)
+    match_reason = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
