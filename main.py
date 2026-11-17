@@ -2,7 +2,7 @@ from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
-import os, uuid
+import os, uuid, json
 
 
 from database import get_db, engine, Base
@@ -131,3 +131,79 @@ async def create_item(
     
     db.commit()
     return {"publicId": public_id, "itemId": new_item.item_id}
+
+
+@app.get("/api/v1/items/{item_id}/matches")
+def get_item_matches(item_id: int, db: Session = Depends(get_db)):
+
+    # ① 指定された投稿を取得する
+    item = db.query(models.Item).filter(
+        models.Item.item_id == item_id
+    ).first()
+
+    # 投稿が存在しない場合は404エラー
+    if not item:
+        raise HTTPException(404, "投稿が見つかりません")
+
+    # ② 投稿の種類に応じてMatchテーブルを検索する
+    if item.item_type == "LOST":
+        matches = db.query(models.Match).filter(
+            models.Match.lost_item_id == item_id
+        ).order_by(models.Match.total_score.desc()).all()
+
+    elif item.item_type == "FOUND":
+        matches = db.query(models.Match).filter(
+            models.Match.found_item_id == item_id
+        ).order_by(models.Match.total_score.desc()).all()
+
+    else:
+        raise HTTPException(400, "投稿の種類が正しくありません")
+
+    # ③ マッチング候補の情報をまとめる
+    result = []
+
+    for match in matches:
+
+        # 相手側の投稿IDを取得する
+        if item.item_type == "LOST":
+            candidate_id = match.found_item_id
+        else:
+            candidate_id = match.lost_item_id
+
+        # 相手側の投稿情報を取得する
+        candidate = db.query(models.Item).filter(
+            models.Item.item_id == candidate_id,
+            models.Item.status == "ACTIVE"
+        ).first()
+
+        # 投稿が存在しない、またはACTIVEでない場合はスキップ
+        if not candidate:
+            continue
+
+        # 一致理由をJSON文字列からリストに変換する
+        try:
+            reasons = json.loads(match.match_reason) if match.match_reason else []
+        except (json.JSONDecodeError, TypeError):
+            reasons = []
+
+        # ④ 返却するデータをまとめる
+        result.append({
+            "itemId": candidate.item_id,
+            "publicId": candidate.public_id,
+            "name": candidate.name,
+            "category": candidate.category,
+            "color": candidate.color,
+            "description": candidate.description,
+            "eventDatetime": candidate.event_datetime.isoformat(),
+            "location": candidate.location,
+            "status": candidate.status,
+            "totalScore": float(match.total_score),
+            "imageSimilarity": float(match.image_similarity or 0),
+            "reasons": reasons
+        })
+
+    # ⑤ 結果を返す
+    return {
+        "itemId": item_id,
+        "matches": result
+    }
