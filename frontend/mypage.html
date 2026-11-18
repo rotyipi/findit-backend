@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>マイページ | FIND IT</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+
+  <header>
+    <div class="header-inner mypage-header-inner">
+      <a href="index.html" class="logo-wrap">
+        <span class="logo-dot"></span>
+        <span class="logo-text">FIND IT</span>
+      </a>
+      <button id="logoutBtn" class="btn-logout">ログアウト</button>
+    </div>
+  </header>
+
+  <main class="mypage-container">
+    <!-- プロフィールカード（マッチングアプリ上の表示名） -->
+    <section class="mypage-card profile-card">
+      <div class="profile-avatar" id="profileAvatar">U</div>
+      <div class="profile-info">
+        <span class="verified-pill">✓ メール認証済みアカウント</span>
+        <h1 class="profile-name" id="displayUserName">読み込み中...</h1>
+        <p class="profile-meta" id="displayUserEmail"></p>
+        <p class="profile-sub-meta" id="displayUserId"></p>
+      </div>
+    </section>
+
+    <!-- サービスメニュー（他メンバー画面との連携用） -->
+    <section class="mypage-card">
+      <h2 class="mypage-section-title">サービスメニュー</h2>
+      <a href="index.html" class="menu-link">
+        <span>ホーム画面へ戻る</span>
+        <span class="menu-arrow">→</span>
+      </a>
+      <p class="menu-note">
+        ※ 他のメンバーが作成した機能画面（マッチング一覧・検索・チャットなど）が完成したら、ここにリンクを追加して連携します。
+      </p>
+      <button type="button" id="withdrawBtn" style="background: #ef4444; color: #fff; border: none; padding: 10px 16px; border-radius: 8px; cursor: pointer; font-weight: bold; margin-top: 12px;">
+  退会する（アカウント削除）
+</button>
+    </section>
+  </main>
+
+  <script src="js/auth.js"></script>
+  <script src="js/mypage.js"></script>
+</body>
+</html>
