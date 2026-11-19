@@ -3,86 +3,105 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>落し物・拾得物登録 | FIND IT</title>
-  <link rel="stylesheet" href="style.css">
+  <title>FIND IT | アイテム登録</title>
+  <link rel="stylesheet" href="css/auth.css">
 </head>
 <body>
 
-  <div class="container">
-    <div class="form-card">
-      <h1 class="form-title">アイテムを登録する</h1>
-      
-      <form id="itemForm" action="/api/v1/items" method="POST" enctype="multipart/form-data">
-        
-        <!-- 登録種別[cite: 2] -->
-        <div class="form-group">
-          <label class="form-label">登録種別 <span class="badge-required">必須</span></label>
-          <div class="radio-group">
-            <label class="radio-label">
-              <input type="radio" name="itemType" value="LOST" required> 落し物
-            </label>
-            <label class="radio-label">
-              <input type="radio" name="itemType" value="FOUND" required> 拾得物
-            </label>
-          </div>
+  <div class="card item-register-card">
+
+    <a href="index.html" class="logo">● FIND IT</a>
+
+    <h1>アイテムを登録する</h1>
+    <p class="subtitle">
+      落し物・拾得物の情報を入力してください。
+    </p>
+
+    <form id="itemForm" action="/api/v1/items"
+          method="POST" enctype="multipart/form-data">
+
+      <!-- 登録種別 -->
+      <div class="form-group">
+        <label>登録種別 <span class="badge-required">必須</span></label>
+        <div class="radio-group">
+          <label class="radio-label">
+            <input type="radio" name="itemType" value="LOST" required>
+            落し物
+          </label>
+          <label class="radio-label">
+            <input type="radio" name="itemType" value="FOUND" required>
+            拾得物
+          </label>
         </div>
+      </div>
 
-        <!-- 物の名称[cite: 2] -->
-        <div class="form-group">
-          <label class="form-label" for="name">物の名称 <span class="badge-required">必須</span></label>
-          <input type="text" id="name" name="name" class="form-control" maxlength="50" placeholder="例：黒の革製財布" required>
+      <!-- 物の名称 -->
+      <div class="form-group">
+        <label for="name">物の名称 <span class="badge-required">必須</span></label>
+        <input type="text" id="name" name="name"
+          maxlength="50" placeholder="例：黒の革製財布" required>
+      </div>
+
+      <!-- カテゴリ -->
+      <div class="form-group">
+        <label for="category">カテゴリ <span class="badge-required">必須</span></label>
+        <select id="category" name="category" required>
+          <option value="">選択してください</option>
+          <option value="財布">財布</option>
+          <option value="スマートフォン">スマートフォン</option>
+          <option value="鍵">鍵</option>
+          <option value="鞄">鞄</option>
+          <option value="その他">その他</option>
+        </select>
+      </div>
+
+      <!-- 画像 -->
+      <div class="form-group">
+        <label for="image">画像 <span class="badge-optional">任意</span></label>
+        <div class="file-input-wrapper">
+          <input type="file" id="image" name="image"
+            accept=".jpg, .jpeg, .png, .webp">
+          <p class="input-note">JPG, PNG, WEBP形式（最大5MB）</p>
         </div>
+      </div>
 
-        <!-- カテゴリ[cite: 2] -->
-        <div class="form-group">
-          <label class="form-label" for="category">カテゴリ <span class="badge-required">必須</span></label>
-          <select id="category" name="category" class="form-control" required>
-            <option value="">選択してください</option>
-            <option value="財布">財布</option>
-            <option value="スマートフォン">スマートフォン</option>
-            <option value="鍵">鍵</option>
-            <option value="鞄">鞄</option>
-            <option value="その他">その他</option>
-          </select>
-        </div>
+      <!-- 色 -->
+      <div class="form-group">
+        <label for="color">色 <span class="badge-optional">任意</span></label>
+        <input type="text" id="color" name="color"
+          maxlength="20" placeholder="例：黒">
+      </div>
 
-        <!-- 画像[cite: 2] -->
-        <div class="form-group">
-          <label class="form-label" for="image">画像 <span class="badge-optional">任意</span></label>
-          <div class="file-input-wrapper">
-            <input type="file" id="image" name="image" accept=".jpg, .jpeg, .png, .webp" style="width: 100%;">
-            <p style="font-size: 0.85rem; margin-top: 8px;">JPG, PNG, WEBP形式（最大5MB）</p>
-          </div>
-        </div>
+      <!-- 特徴・説明 -->
+      <div class="form-group">
+        <label for="description">特徴・説明 <span class="badge-optional">任意</span></label>
+        <textarea id="description" name="description"
+          maxlength="500"
+          placeholder="傷の場所や中に入っているものなど、特徴を入力してください"></textarea>
+      </div>
 
-        <!-- 色[cite: 2] -->
-        <div class="form-group">
-          <label class="form-label" for="color">色 <span class="badge-optional">任意</span></label>
-          <input type="text" id="color" name="color" class="form-control" maxlength="20" placeholder="例：黒">
-        </div>
+      <!-- 発生日時 -->
+      <div class="form-group">
+        <label for="eventDatetime">発生日時 <span class="badge-required">必須</span></label>
+        <input type="datetime-local" id="eventDatetime"
+          name="eventDatetime" required>
+      </div>
 
-        <!-- 特徴・説明[cite: 2] -->
-        <div class="form-group">
-          <label class="form-label" for="description">特徴・説明 <span class="badge-optional">任意</span></label>
-          <textarea id="description" name="description" class="form-control" maxlength="500" placeholder="傷の場所や中に入っているものなど、特徴を入力してください"></textarea>
-        </div>
+      <!-- 場所 -->
+      <div class="form-group">
+        <label for="location">場所 <span class="badge-required">必須</span></label>
+        <input type="text" id="location" name="location"
+          maxlength="100" placeholder="例：岡山市北区駅前" required>
+      </div>
 
-        <!-- 日時[cite: 2] -->
-        <div class="form-group">
-          <label class="form-label" for="eventDatetime">発生日時 <span class="badge-required">必須</span></label>
-          <input type="datetime-local" id="eventDatetime" name="eventDatetime" class="form-control" required>
-        </div>
+      <button type="submit" class="btn">登録する</button>
 
-        <!-- 場所[cite: 2] -->
-        <div class="form-group">
-          <label class="form-label" for="location">場所 <span class="badge-required">必須</span></label>
-          <input type="text" id="location" name="location" class="form-control" maxlength="100" placeholder="例：岡山市北区駅前" required>
-        </div>
+    </form>
 
-        <button type="submit" class="btn-submit">登録する</button>
-
-      </form>
+    <div class="home-link-wrap">
+      <a href="index.html" class="home-link">← ホームに戻る</a>
     </div>
+
   </div>
 
 </body>

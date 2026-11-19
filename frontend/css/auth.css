@@ -159,3 +159,152 @@ input:focus {
   background-color: #f1f5f9;
   color: #0f172a;
 }
+
+
+/* =========================================
+   アイテム登録画面用スタイル
+   ========================================= */
+
+.item-register-card {
+  max-width: 480px;
+}
+
+/* セレクトボックス・テキストエリア */
+.item-register-card select,
+.item-register-card textarea {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 15px;
+  font-family: inherit;
+  background: #ffffff;
+  color: #1e293b;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.item-register-card select:focus,
+.item-register-card textarea:focus {
+  border-color: #0284c7;
+  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.15);
+}
+
+.item-register-card textarea {
+  min-height: 110px;
+  resize: vertical;
+}
+
+/* ラジオボタン */
+.item-register-card .radio-group {
+  display: flex;
+  gap: 20px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.item-register-card .radio-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  margin: 0;
+}
+
+.item-register-card .radio-label input {
+  width: auto;
+  accent-color: #0284c7;
+}
+
+/* 画像選択 */
+.item-register-card .file-input-wrapper {
+  padding: 12px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+}
+
+.item-register-card .file-input-wrapper input {
+  border: none;
+  padding: 0;
+  font-size: 13px;
+}
+
+.item-register-card .input-note {
+  font-size: 12px;
+  color: #64748b;
+  margin-top: 8px;
+}
+
+/* 必須・任意バッジ */
+.badge-required,
+.badge-optional {
+  display: inline-block;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  margin-left: 4px;
+}
+
+.badge-required {
+  color: #dc2626;
+  background: #fef2f2;
+}
+
+.badge-optional {
+  color: #64748b;
+  background: #f1f5f9;
+}
+
+/* =========================================
+   スマートフォン対応
+   ========================================= */
+@media (max-width: 480px) {
+  body {
+    align-items: flex-start;
+    padding: 20px 12px;
+  }
+
+  .card {
+    max-width: 100%;
+    padding: 26px 18px;
+    border-radius: 12px;
+  }
+
+  h1 {
+    font-size: 20px;
+  }
+
+  .subtitle {
+    font-size: 13px;
+    margin-bottom: 20px;
+  }
+
+  input {
+    font-size: 16px;
+  }
+
+  .otp-input {
+    font-size: 22px;
+    letter-spacing: 0.25em;
+  }
+
+  .btn {
+    min-height: 46px;
+  }
+
+  .links {
+    line-height: 1.8;
+  }
+
+  .item-register-card {
+    padding: 24px 20px;
+  }
+
+  .item-register-card .radio-group {
+    gap: 14px;
+  }
+}
