@@ -28,3 +28,8 @@ class ItemCreate(BaseModel):
     description: Optional[str] = None
     event_datetime: datetime
     location: str
+
+class UserUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    email: Optional[EmailStr] = None
+    password: Optional[str] = None

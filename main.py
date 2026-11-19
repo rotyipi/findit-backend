@@ -116,6 +116,49 @@ def verify_otp(verify_in: schemas.OtpVerifyRequest, db: Session = Depends(get_db
     }
 
 
+@app.put("/api/v1/auth/users/{user_id}")
+def update_user(user_id: int, user_in: schemas.UserUpdateRequest, db: Session = Depends(get_db)):
+    user = db.query(models.User).filter(models.User.user_id == user_id).first()
+    if not user:
+        raise HTTPException(404, "ERR-4040: ユーザーが見つかりません")
+
+    # 表示名の更新
+    if user_in.name is not None:
+        trimmed_name = user_in.name.strip()
+        if not trimmed_name:
+            raise HTTPException(400, "表示名を入力してください")
+        user.name = trimmed_name
+
+    # メールアドレスの更新（重複チェック付き）
+    if user_in.email is not None and user_in.email != user.email:
+        existing = db.query(models.User).filter(
+            models.User.email == user_in.email,
+            models.User.user_id != user_id
+        ).first()
+        if existing:
+            raise HTTPException(400, "ERR-4001: このメールアドレスは既に使用されています")
+        user.email = user_in.email
+
+    # パスワードの更新（入力があった場合のみハッシュ化して上書き）
+    if user_in.password is not None and user_in.password != "":
+        if len(user_in.password) < 6:
+            raise HTTPException(400, "パスワードは6文字以上で入力してください")
+        user.password_hash = auth.hash_password(user_in.password)
+
+    db.commit()
+    db.refresh(user)
+
+    return {
+        "status": "SUCCESS",
+        "message": "アカウント情報を更新しました",
+        "user": {
+            "id": user.user_id,
+            "name": user.name,
+            "email": user.email
+        }
+    }
+
+
 @app.delete("/api/v1/auth/withdraw/{user_id}")
 def withdraw_user(user_id: int, db: Session = Depends(get_db)):
     user = db.query(models.User).filter(models.User.user_id == user_id).first()

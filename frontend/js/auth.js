@@ -1,4 +1,5 @@
-const API_BASE_URL = "http://127.0.0.1:8000";
+const API_HOST = window.location.hostname || "127.0.0.1";
+const API_BASE_URL = `http://${API_HOST}:8000`;
 
 const API_ENDPOINTS = {
   register: `${API_BASE_URL}/api/v1/auth/register`,
