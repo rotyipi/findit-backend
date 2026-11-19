@@ -1,62 +1,89 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ja">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FIND IT | 新規登録</title>
-  <link rel="stylesheet" href="css/auth.css" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>落し物・拾得物登録 | FIND IT</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div class="card">
-    <a href="index.html" class="logo">● FIND IT</a>
-    <h1>新規登録</h1>
-    <p class="subtitle" id="stepDescription">お名前・メールアドレス・パスワードを入力してください。</p>
 
-    <form id="registerForm">
-      <div class="form-group">
-        <label for="name">お名前（ニックネーム可）</label>
-        <input type="text" id="name" placeholder="山田 太郎" required />
-      </div>
-      <div class="form-group">
-        <label for="email">メールアドレス</label>
-        <input type="email" id="email" placeholder="example@gmail.com" required />
-      </div>
-      <div class="form-group">
-        <label for="password">パスワード</label>
-        <input type="password" id="password" placeholder="パスワードを設定" required />
-      </div>
-      <button type="submit" class="btn" id="registerBtn">認証コードを送信する</button>
-    </form>
+  <div class="container">
+    <div class="form-card">
+      <h1 class="form-title">アイテムを登録する</h1>
+      
+      <form id="itemForm" action="/api/v1/items" method="POST" enctype="multipart/form-data">
+        
+        <!-- 登録種別[cite: 2] -->
+        <div class="form-group">
+          <label class="form-label">登録種別 <span class="badge-required">必須</span></label>
+          <div class="radio-group">
+            <label class="radio-label">
+              <input type="radio" name="itemType" value="LOST" required> 落し物
+            </label>
+            <label class="radio-label">
+              <input type="radio" name="itemType" value="FOUND" required> 拾得物
+            </label>
+          </div>
+        </div>
 
-    <form id="otpForm" class="hidden">
-      <div class="form-group">
-        <label for="otpCode">6桁の認証コード（有効期限：5分）</label>
-        <input
-          type="text"
-          id="otpCode"
-          class="otp-input"
-          inputmode="numeric"
-          pattern="\d{6}"
-          maxlength="6"
-          placeholder="000000"
-          required
-        />
-      </div>
-      <button type="submit" class="btn" id="verifyBtn">認証して登録完了</button>
-      <button type="button" class="btn btn-secondary" id="backToRegisterBtn">入力画面に戻る</button>
-    </form>
+        <!-- 物の名称[cite: 2] -->
+        <div class="form-group">
+          <label class="form-label" for="name">物の名称 <span class="badge-required">必須</span></label>
+          <input type="text" id="name" name="name" class="form-control" maxlength="50" placeholder="例：黒の革製財布" required>
+        </div>
 
-    <div id="messageBox" class="message"></div>
+        <!-- カテゴリ[cite: 2] -->
+        <div class="form-group">
+          <label class="form-label" for="category">カテゴリ <span class="badge-required">必須</span></label>
+          <select id="category" name="category" class="form-control" required>
+            <option value="">選択してください</option>
+            <option value="財布">財布</option>
+            <option value="スマートフォン">スマートフォン</option>
+            <option value="鍵">鍵</option>
+            <option value="鞄">鞄</option>
+            <option value="その他">その他</option>
+          </select>
+        </div>
 
-    <div class="links">
-      すでにアカウントをお持ちの方は <a href="login.html">ログイン</a>
-    </div>
-    <div class="home-link-wrap">
-      <a href="index.html" class="home-link">← ホームに戻る</a>
+        <!-- 画像[cite: 2] -->
+        <div class="form-group">
+          <label class="form-label" for="image">画像 <span class="badge-optional">任意</span></label>
+          <div class="file-input-wrapper">
+            <input type="file" id="image" name="image" accept=".jpg, .jpeg, .png, .webp" style="width: 100%;">
+            <p style="font-size: 0.85rem; margin-top: 8px;">JPG, PNG, WEBP形式（最大5MB）</p>
+          </div>
+        </div>
+
+        <!-- 色[cite: 2] -->
+        <div class="form-group">
+          <label class="form-label" for="color">色 <span class="badge-optional">任意</span></label>
+          <input type="text" id="color" name="color" class="form-control" maxlength="20" placeholder="例：黒">
+        </div>
+
+        <!-- 特徴・説明[cite: 2] -->
+        <div class="form-group">
+          <label class="form-label" for="description">特徴・説明 <span class="badge-optional">任意</span></label>
+          <textarea id="description" name="description" class="form-control" maxlength="500" placeholder="傷の場所や中に入っているものなど、特徴を入力してください"></textarea>
+        </div>
+
+        <!-- 日時[cite: 2] -->
+        <div class="form-group">
+          <label class="form-label" for="eventDatetime">発生日時 <span class="badge-required">必須</span></label>
+          <input type="datetime-local" id="eventDatetime" name="eventDatetime" class="form-control" required>
+        </div>
+
+        <!-- 場所[cite: 2] -->
+        <div class="form-group">
+          <label class="form-label" for="location">場所 <span class="badge-required">必須</span></label>
+          <input type="text" id="location" name="location" class="form-control" maxlength="100" placeholder="例：岡山市北区駅前" required>
+        </div>
+
+        <button type="submit" class="btn-submit">登録する</button>
+
+      </form>
     </div>
   </div>
 
-  <script src="js/auth.js"></script>
-  <script src="js/register.js"></script>
 </body>
 </html>

@@ -99,7 +99,7 @@ document.addEventListener("DOMContentLoaded", () => {
         throw new Error(data.detail || "認証コードの確認に失敗しました");
       }
 
-      // 認証情報を保存（register.js / mypage.js と共通の形式）
+      // 認証情報を保存（signup.js / mypage.js と共通の形式）
       const authPayload = {
         accessToken: data.accessToken,
         tokenType: data.tokenType || "bearer",
