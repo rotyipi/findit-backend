@@ -1,0 +1,69 @@
+<!-- item-detail.html -->
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>詳細画面 - FIND IT</title>
+  <style>
+    body { font-family: sans-serif; background-color: #f9f9f9; padding: 20px; }
+    .container { max-width: 600px; margin: 0 auto; background: #fff; padding: 20px; border-radius: 8px; border: 1px solid #ddd; }
+    .status-section { margin-top: 20px; padding-top: 20px; border-top: 1px solid #eee; }
+    select, button { padding: 8px; font-size: 14px; }
+    #update-msg { margin-top: 8px; font-weight: bold; color: #4caf50; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h2>登録情報詳細</h2>
+    <div id="detail-content">
+      <!-- 詳細情報を表示 -->
+      <p>読込中...</p>
+    </div>
+
+    <!-- ステータス管理（担当Dの要件） -->
+    <div class="status-section">
+      <h3>ステータス更新</h3>
+      <select id="status-select">
+        <option value="ACTIVE">有効 (未解決)</option>
+        <option value="RESOLVED">解決済み (返却済み)</option>
+        <option value="CLOSED">公開終了</option>
+      </select>
+      <button onclick="updateStatus()">更新する</button>
+      <div id="update-msg"></div>
+    </div>
+  </div>
+
+  <script>
+    const urlParams = new URLSearchParams(window.location.search);
+    const targetId = urlParams.get('publicId') || 'FOUND-20261110-0003';
+
+    // （※本来は GET /api/v1/items/{publicId} で詳細を取得する想定）
+    // ここでは表示処理は割愛し、ステータス更新に絞っています。
+
+    async function updateStatus() {
+      const newStatus = document.getElementById('status-select').value;
+      const msgDiv = document.getElementById('update-msg');
+      msgDiv.textContent = "更新中...";
+      msgDiv.style.color = "#666";
+
+      try {
+        const response = await fetch(`/api/v1/items/${targetId}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: newStatus })
+        });
+
+        if (!response.ok) throw new Error('更新失敗');
+        
+        const data = await response.json();
+        msgDiv.style.color = "#4caf50";
+        msgDiv.textContent = `ステータスを「${data.status}」に更新しました。`;
+      } catch (error) {
+        msgDiv.style.color = "#d9534f";
+        msgDiv.textContent = 'ステータスの更新に失敗しました。';
+      }
+    }
+  </script>
+</body>
+</html>
