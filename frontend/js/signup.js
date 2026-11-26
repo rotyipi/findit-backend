@@ -107,12 +107,19 @@
         throw new Error(data.detail || "認証コードの確認に失敗しました");
       }
 
+      // アクセストークンが取得できているか確認
+      if (!data.accessToken) {
+      throw new Error("アクセストークンを取得できませんでした");
+      }
+
+      // 認証情報を保存（login.js と共通の形式）
       const authPayload = {
         accessToken: data.accessToken,
         tokenType: data.tokenType || "bearer",
         email: pendingEmail,
         user: data.user,
       };
+
       localStorage.setItem("findit_auth_user", JSON.stringify(authPayload));
 
       showMessage("登録と認証が完了しました。マイページへ移動します...", "success");

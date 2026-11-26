@@ -99,14 +99,23 @@ document.addEventListener("DOMContentLoaded", () => {
         throw new Error(data.detail || "認証コードの確認に失敗しました");
       }
 
-      // 認証情報を保存（signup.js / mypage.js と共通の形式）
+      // アクセストークンが返ってきているか確認
+      if (!data.accessToken) {
+        throw new Error("アクセストークンを取得できませんでした");
+      }
+
+      // 認証情報を保存
       const authPayload = {
         accessToken: data.accessToken,
         tokenType: data.tokenType || "bearer",
         email: pendingEmail,
         user: data.user,
       };
-      localStorage.setItem("findit_auth_user", JSON.stringify(authPayload));
+
+      localStorage.setItem(
+        "findit_auth_user",
+        JSON.stringify(authPayload)
+      );
 
       showMessage("ログインに成功しました。マイページへ移動します...", "success");
       setTimeout(() => {
