@@ -1,18 +1,9 @@
 ﻿document.addEventListener("DOMContentLoaded", () => {
-  const API_HOST = window.location.hostname || "127.0.0.1";
-  const API_BASE = `http://${API_HOST}:8000/api/v1/auth`;
 
   // 1. ログイン状態の確認
-  const rawAuth = localStorage.getItem("findit_auth_user");
-  if (!rawAuth) {
-    window.location.href = "login.html";
-    return;
-  }
+  const authData = getAuthData();
 
-  let authData;
-  try {
-    authData = JSON.parse(rawAuth);
-  } catch (e) {
+  if (!authData || !authData.accessToken) {
     localStorage.removeItem("findit_auth_user");
     window.location.href = "login.html";
     return;
@@ -29,24 +20,40 @@
   const idEl = document.getElementById("displayUserId");
   const avatarEl = document.getElementById("profileAvatar");
 
-  if (nameEl) nameEl.textContent = userName;
-  if (emailEl) emailEl.textContent = userEmail;
-  if (idEl && userId !== undefined) idEl.textContent = `ユーザーID: #${userId}`;
-  if (avatarEl && userName) avatarEl.textContent = userName.charAt(0).toUpperCase();
+  if (nameEl) {
+    nameEl.textContent = userName;
+  }
+
+  if (emailEl) {
+    emailEl.textContent = userEmail;
+  }
+
+  if (idEl && userId !== undefined) {
+    idEl.textContent = `ユーザーID: #${userId}`;
+  }
+
+  if (avatarEl && userName) {
+    avatarEl.textContent = userName.charAt(0).toUpperCase();
+  }
+
+  // 認証情報を削除する共通処理
+  function clearAuth() {
+    localStorage.removeItem("findit_auth_user");
+    localStorage.removeItem("accessToken");
+    localStorage.removeItem("user");
+  }
 
   // 3. ログアウト処理
   const logoutBtn = document.getElementById("logoutBtn");
   if (logoutBtn) {
     logoutBtn.addEventListener("click", (e) => {
       e.preventDefault();
-      localStorage.removeItem("findit_auth_user");
-      localStorage.removeItem("accessToken");
-      localStorage.removeItem("user");
+      clearAuth();
       window.location.href = "index.html";
     });
   }
 
-  // 4. 退会処理（DELETE /api/v1/auth/withdraw/{user_id}）
+  // 4. 退会処理
   const withdrawBtn = document.getElementById("withdrawBtn");
   if (withdrawBtn) {
     withdrawBtn.addEventListener("click", async (e) => {
@@ -65,22 +72,20 @@
       withdrawBtn.textContent = "退会処理中...";
 
       try {
-        const token = authData.accessToken;
-        const res = await fetch(`${API_BASE}/withdraw/${encodeURIComponent(userId)}`, {
-          method: "DELETE",
-          headers: {
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-        });
+         const res = await authFetch(
+          `${API_BASE}/auth/withdraw/${encodeURIComponent(userId)}`,
+          {
+            method: "DELETE"
+          }
+        );
 
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           throw new Error(data.detail || "退会処理に失敗しました");
         }
 
-        localStorage.removeItem("findit_auth_user");
-        localStorage.removeItem("accessToken");
-        localStorage.removeItem("user");
+        // 退会成功
+        clearAuth();
 
         alert(data.message || "退会処理が完了しました。");
         window.location.href = "index.html";
