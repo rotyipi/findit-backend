@@ -1,5 +1,6 @@
 document.addEventListener("DOMContentLoaded", () => {
-  const API_BASE = "http://127.0.0.1:8000/api/v1/auth";
+  const API_HOST = window.location.hostname || "127.0.0.1";
+  const API_BASE = `http://${API_HOST}:8000/api/v1/auth`;
 
   const loginForm = document.getElementById("loginForm");
   const otpForm = document.getElementById("otpForm");

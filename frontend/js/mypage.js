@@ -1,5 +1,6 @@
 ﻿document.addEventListener("DOMContentLoaded", () => {
-  const API_BASE = "http://127.0.0.1:8000/api/v1/auth";
+  const API_HOST = window.location.hostname || "127.0.0.1";
+  const API_BASE = `http://${API_HOST}:8000/api/v1/auth`;
 
   // 1. ログイン状態の確認
   const rawAuth = localStorage.getItem("findit_auth_user");
@@ -22,7 +23,7 @@
   const userName = user.name || authData.name || "ユーザー";
   const userEmail = user.email || authData.email || "";
 
-  // 2. プロフィール情報の画面反映（mypage.html のIDに完全対応）
+  // 2. プロフィール情報の画面反映
   const nameEl = document.getElementById("displayUserName");
   const emailEl = document.getElementById("displayUserEmail");
   const idEl = document.getElementById("displayUserId");
@@ -33,7 +34,7 @@
   if (idEl && userId !== undefined) idEl.textContent = `ユーザーID: #${userId}`;
   if (avatarEl && userName) avatarEl.textContent = userName.charAt(0).toUpperCase();
 
-  // 3. ログアウト処理（ホーム画面へ遷移）
+  // 3. ログアウト処理
   const logoutBtn = document.getElementById("logoutBtn");
   if (logoutBtn) {
     logoutBtn.addEventListener("click", (e) => {
@@ -77,7 +78,6 @@
           throw new Error(data.detail || "退会処理に失敗しました");
         }
 
-        // 認証情報をすべて削除してホーム画面へ遷移
         localStorage.removeItem("findit_auth_user");
         localStorage.removeItem("accessToken");
         localStorage.removeItem("user");

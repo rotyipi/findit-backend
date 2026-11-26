@@ -12,6 +12,7 @@ body {
   align-items: center;
   min-height: 100vh;
   padding: 16px;
+  -webkit-text-size-adjust: 100%;
 }
 
 .card {
@@ -60,7 +61,7 @@ input {
   padding: 12px;
   border: 1px solid #cbd5e1;
   border-radius: 8px;
-  font-size: 15px;
+  font-size: 16px; /* iOS Safariの自動ズーム防止 */
 }
 
 input:focus {
@@ -158,4 +159,20 @@ input:focus {
 .home-link:hover {
   background-color: #f1f5f9;
   color: #0f172a;
+}
+
+@media (max-width: 480px) {
+  body {
+    padding: 12px;
+    align-items: flex-start;
+  }
+
+  .card {
+    padding: 24px 18px;
+    margin-top: 12px;
+  }
+
+  h1 {
+    font-size: 20px;
+  }
 }
