@@ -7,10 +7,60 @@ import os, uuid, json
 from database import get_db, engine, Base
 import models, schemas, auth, ai
 from email_utils import send_otp_email
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 
 Base.metadata.create_all(bind=engine)
 app = FastAPI(title="FIND IT API")
+
+
+# JWT認証の設定
+security = HTTPBearer(auto_error=False)
+
+
+# ログイン中のユーザーを取得する
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db)
+):
+    # トークンが送られていない場合
+    if credentials is None:
+        raise HTTPException(
+            status_code=401,
+            detail="ログインが必要です"
+        )
+
+    # JWTを検証する
+    token = credentials.credentials
+    payload = auth.verify_access_token(token)
+
+    if not payload:
+        raise HTTPException(
+            status_code=401,
+            detail="認証情報が無効または期限切れです"
+        )
+
+    # トークンからユーザーIDを取得
+    user_id = payload.get("sub")
+
+    if not isinstance(user_id, str) or not user_id.isdigit():
+        raise HTTPException(
+            status_code=401,
+            detail="認証情報が正しくありません"
+        )
+
+    # DBからユーザーを取得
+    user = db.query(models.User).filter(
+        models.User.user_id == int(user_id)
+    ).first()
+
+    if not user:
+        raise HTTPException(
+            status_code=401,
+            detail="ユーザーが見つかりません"
+        )
+
+    return user
 
 
 app.add_middleware(
@@ -21,6 +71,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+# 開発終了後、公開するときは上のコードをこのコメントのコードに変更すること。
+#app.add_middleware(
+#    CORSMiddleware,
+#    allow_origins=[
+#        "http://127.0.0.1:5500"
+#    ],
+#    allow_credentials=False,
+#    allow_methods=["*"],
+#    allow_headers=["*"],
+#)
 
 os.makedirs("uploads", exist_ok=True)
 
@@ -54,7 +115,6 @@ def register(user_in: schemas.UserRegister, db: Session = Depends(get_db)):
         print(f"[MAIL ERROR] {e}")
         raise HTTPException(500, "認証メールの送信に失敗しました。メール送信設定を確認してください。")
 
-    print(f"\n[MAIL OTP SENT] Destination: {user.email} | OTP Code: {otp_code}\n")
     return {
         "status": "OTP_REQUIRED",
         "userId": user.user_id,
@@ -83,7 +143,6 @@ def login(login_in: schemas.LoginRequest, db: Session = Depends(get_db)):
         print(f"[MAIL ERROR] {e}")
         raise HTTPException(500, "認証メールの送信に失敗しました。メール送信設定を確認してください。")
 
-    print(f"\n[MAIL OTP SENT] Destination: {user.email} | OTP Code: {otp_code}\n")
     return {
         "status": "OTP_REQUIRED",
         "userId": user.user_id,
@@ -160,8 +219,20 @@ def update_user(user_id: int, user_in: schemas.UserUpdateRequest, db: Session = 
 
 
 @app.delete("/api/v1/auth/withdraw/{user_id}")
-def withdraw_user(user_id: int, db: Session = Depends(get_db)):
-    user = db.query(models.User).filter(models.User.user_id == user_id).first()
+def withdraw_user(
+    user_id: int,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    # 自分以外のユーザーは退会させられない
+    if user_id != current_user.user_id:
+        raise HTTPException(
+            status_code=403,
+            detail="他のユーザーのアカウントは削除できません"
+        )
+
+    user = current_user
+
     if not user:
         raise HTTPException(404, "ERR-4040: ユーザーが見つかりません")
 
@@ -198,11 +269,11 @@ async def create_item(
     category: str = Form(...),
     event_datetime: str = Form(...),
     location: str = Form(...),
-    user_id: int = Form(...),
     color: str = Form(None),
     description: str = Form(None),
     image: UploadFile = File(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
 ):
     date_str = datetime.now().strftime("%Y%m%d")
     count = db.query(models.Item).filter(models.Item.public_id.like(f"{item_type}-{date_str}-%")).count() + 1
@@ -217,7 +288,7 @@ async def create_item(
             f.write(img_bytes)
 
     new_item = models.Item(
-        public_id=public_id, user_id=user_id, item_type=item_type, name=name,
+        public_id=public_id, user_id=current_user.user_id, item_type=item_type, name=name,
         category=category, color=color, description=description,
         event_datetime=datetime.fromisoformat(event_datetime), location=location, image_path=img_path
     )
@@ -250,17 +321,24 @@ async def create_item(
 
 
 @app.get("/api/v1/items/{item_id}/matches")
-def get_item_matches(item_id: int, db: Session = Depends(get_db)):
-
+def get_item_matches(
+    item_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
+):
+    
     # ① 指定された投稿を取得する
     item = db.query(models.Item).filter(
         models.Item.item_id == item_id
     ).first()
 
-    # 投稿が存在しない場合は404エラー
-    if not item:
-        raise HTTPException(404, "投稿が見つかりません")
-
+    # 投稿が存在しない、または自分の投稿ではない場合
+    if not item or item.user_id != current_user.user_id:
+        raise HTTPException(
+            status_code=404,
+            detail="投稿が見つかりません"
+        )
+    
     # ② 投稿の種類に応じてMatchテーブルを検索する
     if item.item_type == "LOST":
         matches = db.query(models.Match).filter(
