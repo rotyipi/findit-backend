@@ -7,7 +7,6 @@ from database import Base
 class User(Base):
     __tablename__ = "users"
 
-
     user_id = Column(BigInteger, primary_key=True, index=True, autoincrement=True)
     email = Column(String(255), unique=True, nullable=False, index=True)
     password_hash = Column(String(255), nullable=False)
@@ -16,16 +15,12 @@ class User(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
-
     items = relationship("Item", back_populates="user", cascade="all, delete-orphan")
     otps = relationship("Otp", back_populates="user", cascade="all, delete-orphan")
 
 
-
-
 class Otp(Base):
     __tablename__ = "otps"
-
 
     otp_id = Column(BigInteger, primary_key=True, autoincrement=True)
     user_id = Column(BigInteger, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False)
@@ -34,15 +29,11 @@ class Otp(Base):
     is_used = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
-
     user = relationship("User", back_populates="otps")
-
-
 
 
 class Item(Base):
     __tablename__ = "items"
-
 
     item_id = Column(BigInteger, primary_key=True, autoincrement=True)
     public_id = Column(String(30), unique=True, nullable=False, index=True)
@@ -54,21 +45,19 @@ class Item(Base):
     description = Column(Text, nullable=True)
     event_datetime = Column(DateTime, nullable=False)
     location = Column(String(100), nullable=False)
+    latitude = Column(Numeric(9, 6), nullable=True)
+    longitude = Column(Numeric(9, 6), nullable=True)
     image_path = Column(String(255), nullable=True)
     status = Column(String(15), default="ACTIVE", nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
-
     user = relationship("User", back_populates="items")
     feature = relationship("ItemFeature", back_populates="item", uselist=False, cascade="all, delete-orphan")
 
 
-
-
 class ItemFeature(Base):
     __tablename__ = "item_features"
-
 
     feature_id = Column(BigInteger, primary_key=True, autoincrement=True)
     item_id = Column(BigInteger, ForeignKey("items.item_id", ondelete="CASCADE"), unique=True, nullable=False)
@@ -78,15 +67,11 @@ class ItemFeature(Base):
     processing_status = Column(String(15), default="PENDING", nullable=False)
     processed_at = Column(DateTime, nullable=True)
 
-
     item = relationship("Item", back_populates="feature")
-
-
 
 
 class Match(Base):
     __tablename__ = "matches"
-
 
     match_id = Column(BigInteger, primary_key=True, autoincrement=True)
     lost_item_id = Column(BigInteger, ForeignKey("items.item_id", ondelete="CASCADE"), nullable=False)
