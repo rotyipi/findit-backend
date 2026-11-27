@@ -5,87 +5,145 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>落し物・拾得物登録 | FIND IT</title>
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/register.css">
 </head>
 <body>
 
-  <div class="container">
-    <div class="form-card">
-      <h1 class="form-title">アイテムを登録する</h1>
-      
+  <header>
+    <div class="header-inner">
+      <a href="index.html" class="logo-wrap">
+        <span class="logo-dot"></span>
+        <span class="logo-text">FIND IT</span>
+      </a>
+      <nav class="header-nav">
+        <a href="index.html" class="nav-link">ホーム</a>
+        <a href="found-items.html" class="nav-link">拾得物検索</a>
+        <a href="my-items.html" class="nav-link">登録一覧</a>
+        <a href="mypage.html" class="nav-link">マイページ</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="register-container">
+    <!-- 上部タイトル＆マイページへ戻るボタン -->
+    <div class="register-top-bar">
+      <div>
+        <h1 class="register-page-title">アイテムを登録する</h1>
+        <p class="register-page-sub">特徴や写真・日時を入力すると、AIマッチングや一覧検索で照合できます。</p>
+      </div>
+      <a href="mypage.html" class="btn-back-mypage">マイページへ戻る</a>
+    </div>
+
+    <!-- 登録フォームカード -->
+    <div class="register-card">
       <form id="itemForm" action="/api/v1/items" method="POST" enctype="multipart/form-data">
         
-        <!-- 登録種別 -->
+        <!-- 登録種別（Pairs風の2択選択カード） -->
         <div class="form-group">
-          <label class="form-label">登録種別 <span class="badge-required">必須</span></label>
-          <div class="radio-group">
-            <label class="radio-label">
-              <input type="radio" name="item_type" value="LOST" required> 落し物
+          <label class="form-label">
+            登録種別 <span class="badge-required">必須</span>
+          </label>
+          <div class="type-selector-grid">
+            <label class="type-card">
+              <input type="radio" name="item_type" value="LOST" required>
+              <span class="type-card-body">
+                <span class="type-card-title">落し物を探す</span>
+                <span class="type-card-desc">自分の持ち物を紛失した</span>
+              </span>
             </label>
-            <label class="radio-label">
-              <input type="radio" name="item_type" value="FOUND" required> 拾得物
+
+            <label class="type-card">
+              <input type="radio" name="item_type" value="FOUND" required>
+              <span class="type-card-body">
+                <span class="type-card-title">拾得物を届ける</span>
+                <span class="type-card-desc">落とし物を拾った・預かっている</span>
+              </span>
             </label>
           </div>
         </div>
 
         <!-- 物の名称 -->
         <div class="form-group">
-          <label class="form-label" for="name">物の名称 <span class="badge-required">必須</span></label>
-          <input type="text" id="name" name="name" class="form-control" maxlength="50" placeholder="例：黒の革製財布" required>
+          <label class="form-label" for="name">
+            物の名称 <span class="badge-required">必須</span>
+          </label>
+          <input type="text" id="name" name="name" class="form-control" maxlength="50" placeholder="例：黒の革製財布、iPhone 15、家の鍵" required>
         </div>
 
-        <!-- カテゴリ -->
-        <div class="form-group">
-          <label class="form-label" for="category">カテゴリ <span class="badge-required">必須</span></label>
-          <select id="category" name="category" class="form-control" required>
-            <option value="">選択してください</option>
-            <option value="財布">財布</option>
-            <option value="スマートフォン">スマートフォン</option>
-            <option value="鍵">鍵</option>
-            <option value="鞄">鞄</option>
-            <option value="その他">その他</option>
-          </select>
-        </div>
+        <!-- カテゴリ ＆ 色（横並び2カラム） -->
+        <div class="form-row-2col">
+          <div class="form-group">
+            <label class="form-label" for="category">
+              カテゴリ <span class="badge-required">必須</span>
+            </label>
+            <select id="category" name="category" class="form-control" required>
+              <option value="">選択してください</option>
+              <option value="財布">財布</option>
+              <option value="スマートフォン">スマートフォン</option>
+              <option value="鍵">鍵</option>
+              <option value="バッグ・かばん">バッグ・かばん</option>
+              <option value="カード・身分証">カード・身分証</option>
+              <option value="イヤホン・電子機器">イヤホン・電子機器</option>
+              <option value="傘">傘</option>
+              <option value="衣類・アクセサリー">衣類・アクセサリー</option>
+              <option value="その他">その他</option>
+            </select>
+          </div>
 
-        <!-- 画像 -->
-        <div class="form-group">
-          <label class="form-label" for="image">画像 <span class="badge-optional">任意</span></label>
-          <div class="file-input-wrapper">
-            <input type="file" id="image" name="image" accept=".jpg, .jpeg, .png, .webp" style="width: 100%;">
-            <p style="font-size: 0.85rem; margin-top: 8px;">JPG, PNG, WEBP形式（最大5MB）</p>
+          <div class="form-group">
+            <label class="form-label" for="color">
+              色 <span class="badge-optional">任意</span>
+            </label>
+            <input type="text" id="color" name="color" class="form-control" maxlength="20" placeholder="例：黒、ネイビー、ブラウン">
           </div>
         </div>
 
-        <!-- 色 -->
+        <!-- 画像アップロード -->
         <div class="form-group">
-          <label class="form-label" for="color">色 <span class="badge-optional">任意</span></label>
-          <input type="text" id="color" name="color" class="form-control" maxlength="20" placeholder="例：黒">
+          <label class="form-label" for="image">
+            画像 <span class="badge-optional">任意</span>
+          </label>
+          <div class="file-drop-box">
+            <input type="file" id="image" name="image" accept=".jpg, .jpeg, .png, .webp" class="file-input">
+            <p class="file-hint">JPG, PNG, WEBP形式（最大5MB）※写真があるとAI画像照合の精度が上がります</p>
+          </div>
+        </div>
+
+        <!-- 日時 ＆ 場所（横並び2カラム） -->
+        <div class="form-row-2col">
+          <div class="form-group">
+            <label class="form-label" for="event_datetime">
+              発生日時 <span class="badge-required">必須</span>
+            </label>
+            <input type="datetime-local" id="event_datetime" name="event_datetime" class="form-control" required>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="location">
+              場所 <span class="badge-required">必須</span>
+            </label>
+            <input type="text" id="location" name="location" class="form-control" maxlength="100" placeholder="例：岡山駅 中央改札付近" required>
+          </div>
         </div>
 
         <!-- 特徴・説明 -->
         <div class="form-group">
-          <label class="form-label" for="description">特徴・説明 <span class="badge-optional">任意</span></label>
-          <textarea id="description" name="description" class="form-control" maxlength="500" placeholder="傷の場所や中に入っているものなど、特徴を入力してください"></textarea>
+          <label class="form-label" for="description">
+            特徴・説明 <span class="badge-optional">任意</span>
+          </label>
+          <textarea id="description" name="description" class="form-control form-textarea" maxlength="500" placeholder="ブランド名、傷の場所、ストラップの有無、拾得後の保管先など、照合の手がかりになる特徴を入力してください"></textarea>
         </div>
 
-        <!-- 日時 -->
-        <div class="form-group">
-          <label class="form-label" for="event_datetime">発生日時 <span class="badge-required">必須</span></label>
-          <input type="datetime-local" id="event_datetime" name="event_datetime" class="form-control" required>
+        <div id="form-message" class="form-message"></div>
+
+        <div class="form-actions">
+          <a href="mypage.html" class="btn-cancel">キャンセル</a>
+          <button type="submit" id="submitBtn" class="btn-submit">この内容で登録する</button>
         </div>
-
-        <!-- 場所 -->
-        <div class="form-group">
-          <label class="form-label" for="location">場所 <span class="badge-required">必須</span></label>
-          <input type="text" id="location" name="location" class="form-control" maxlength="100" placeholder="例：岡山市北区駅前" required>
-        </div>
-
-        <div id="form-message" style="margin-bottom: 12px; font-weight: bold;"></div>
-
-        <button type="submit" id="submitBtn" class="btn-submit">登録する</button>
 
       </form>
     </div>
-  </div>
+  </main>
 
   <script src="js/register.js"></script>
 </body>

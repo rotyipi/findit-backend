@@ -57,7 +57,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const file = imageInput.files[0];
       const maxSize = 5 * 1024 * 1024; // 5MB
       if (file.size > maxSize) {
-        messageDiv.style.color = "#d9534f";
+        messageDiv.style.color = "#dc2626";
         messageDiv.textContent = "画像サイズは5MB以下にしてください。";
         return;
       }
@@ -68,14 +68,14 @@ document.addEventListener("DOMContentLoaded", () => {
     const userId = await resolveUserId(auth);
 
     if (!auth || !userId) {
-      messageDiv.style.color = "#d9534f";
+      messageDiv.style.color = "#dc2626";
       messageDiv.textContent = "登録するにはログインが必要です。先にログインしてください。";
       return;
     }
 
     submitBtn.disabled = true;
     submitBtn.textContent = "登録中...";
-    messageDiv.style.color = "#666";
+    messageDiv.style.color = "#0284c7";
     messageDiv.textContent = "データを送信しています...";
 
     try {
@@ -116,26 +116,18 @@ document.addEventListener("DOMContentLoaded", () => {
         throw new Error(errorMessage);
       }
 
-      const data = await response.json();
-      const publicId =
-        data.publicId ||
-        data.public_id ||
-        (data.item && (data.item.publicId || data.item.public_id));
+      await response.json();
 
-      messageDiv.style.color = "#4caf50";
-      messageDiv.textContent = "登録が完了しました。AIマッチング画面へ移動します...";
+      messageDiv.style.color = "#0d9488";
+      messageDiv.textContent = "登録が完了しました！登録一覧画面へ移動します...";
 
-      if (publicId) {
-        window.location.href = `match-results.html?publicId=${encodeURIComponent(publicId)}`;
-      } else {
-        window.location.href = "match-results.html";
-      }
+      window.location.href = "my-items.html";
     } catch (error) {
       console.error("アイテム登録エラー:", error);
-      messageDiv.style.color = "#d9534f";
+      messageDiv.style.color = "#dc2626";
       messageDiv.textContent = error.message || "登録中にエラーが発生しました。";
       submitBtn.disabled = false;
-      submitBtn.textContent = "登録する";
+      submitBtn.textContent = "この内容で登録する";
     }
   });
 });

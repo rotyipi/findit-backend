@@ -50,6 +50,7 @@ class UserLogin(BaseModel):
 
 class StatusUpdate(BaseModel):
     status: str
+    user_id: Optional[int] = None
 
 
 def find_item_by_identifier(db: Session, identifier: str):
@@ -214,6 +215,70 @@ async def create_item(
 
 
 # -----------------------------
+# 拾得物（または落し物）の一覧・検索API
+# -----------------------------
+@app.get("/api/v1/items")
+def search_items(
+    item_type: str = "FOUND",
+    keyword: Optional[str] = None,
+    category: Optional[str] = None,
+    location: Optional[str] = None,
+    color: Optional[str] = None,
+    status: str = "ACTIVE",
+    exclude_user_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+):
+    query = db.query(models.Item).filter(models.Item.item_type == item_type)
+
+    # 自分の投稿を除外（拾得物一覧などでは他人の投稿のみ表示）
+    if exclude_user_id is not None:
+        query = query.filter(models.Item.user_id != exclude_user_id)
+
+    if status:
+        query = query.filter(models.Item.status == status)
+
+    if category and category != "ALL":
+        query = query.filter(models.Item.category == category)
+
+    if location:
+        query = query.filter(models.Item.location.contains(location))
+
+    if color:
+        query = query.filter(models.Item.color.contains(color))
+
+    if keyword:
+        kw = f"%{keyword}%"
+        query = query.filter(
+            (models.Item.name.like(kw))
+            | (models.Item.description.like(kw))
+            | (models.Item.location.like(kw))
+            | (models.Item.color.like(kw))
+        )
+
+    items = query.order_by(models.Item.event_datetime.desc()).all()
+
+    results = []
+    for item in items:
+        results.append({
+            "item_id": item.item_id,
+            "public_id": item.public_id,
+            "publicId": item.public_id,
+            "user_id": item.user_id,
+            "item_type": item.item_type,
+            "name": item.name,
+            "category": item.category,
+            "color": item.color,
+            "description": item.description,
+            "event_datetime": item.event_datetime.isoformat(),
+            "location": item.location,
+            "status": item.status,
+            "image_url": f"http://127.0.0.1:8000/{item.image_path}" if item.image_path else None,
+        })
+
+    return {"total": len(results), "items": results}
+
+
+# -----------------------------
 # マッチング結果取得
 # -----------------------------
 @app.get("/api/v1/items/{item_identifier}/matches")
@@ -287,7 +352,7 @@ def get_item_matches(item_identifier: str, db: Session = Depends(get_db)):
 
 
 # -----------------------------
-# アイテム詳細取得 ＆ ステータス更新
+# アイテム詳細取得・ステータス更新・削除
 # -----------------------------
 @app.get("/api/v1/items/{item_identifier}")
 def get_item_detail(item_identifier: str, db: Session = Depends(get_db)):
@@ -322,6 +387,10 @@ def update_item_status(
     if not item:
         raise HTTPException(status_code=404, detail="アイテムが見つかりません")
 
+    # 本人確認（自分の投稿のみステータス更新を許可）
+    if payload.user_id is not None and item.user_id != payload.user_id:
+        raise HTTPException(status_code=403, detail="自分が登録したアイテムのみステータスを更新できます")
+
     item.status = payload.status
     db.commit()
     db.refresh(item)
@@ -331,6 +400,49 @@ def update_item_status(
         "public_id": item.public_id,
         "status": item.status,
         "message": "ステータスを更新しました",
+    }
+
+
+@app.delete("/api/v1/items/{item_identifier}")
+def delete_item(
+    item_identifier: str,
+    user_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+):
+    item = find_item_by_identifier(db, item_identifier)
+    if not item:
+        raise HTTPException(status_code=404, detail="アイテムが見つかりません")
+
+    # 本人確認（自分の投稿のみ削除を許可）
+    if user_id is not None and item.user_id != user_id:
+        raise HTTPException(status_code=403, detail="自分が登録したアイテムのみ削除できます")
+
+    # 関連するマッチング結果（models.Match）を先に削除
+    db.query(models.Match).filter(
+        (models.Match.lost_item_id == item.item_id)
+        | (models.Match.found_item_id == item.item_id)
+    ).delete(synchronize_session=False)
+
+    # 関連する画像特徴量（models.ItemFeature）を先に削除
+    db.query(models.ItemFeature).filter(
+        models.ItemFeature.item_id == item.item_id
+    ).delete(synchronize_session=False)
+
+    # ローカルに保存された画像ファイルがあれば削除
+    if item.image_path and os.path.exists(item.image_path):
+        try:
+            os.remove(item.image_path)
+        except OSError:
+            pass
+
+    deleted_public_id = item.public_id
+    db.delete(item)
+    db.commit()
+
+    return {
+        "public_id": deleted_public_id,
+        "publicId": deleted_public_id,
+        "message": "アイテムを削除しました",
     }
 
 

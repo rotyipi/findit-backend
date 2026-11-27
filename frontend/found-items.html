@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>拾得物一覧・検索 | FIND IT</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/found-items.css" />
+</head>
+<body>
+
+  <header>
+    <div class="header-inner">
+      <a href="index.html" class="logo-wrap">
+        <span class="logo-dot"></span>
+        <span class="logo-text">FIND IT</span>
+      </a>
+      <nav class="header-nav">
+        <a href="index.html" class="nav-link">ホーム</a>
+        <a href="register.html" class="nav-link">登録する</a>
+        <a href="match-results.html" class="nav-link">AIマッチング</a>
+        <a href="mypage.html" class="nav-link">マイページ</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="found-container">
+    <div class="found-top-bar">
+      <div class="found-header">
+        <h1>拾得物一覧・検索</h1>
+        <p class="found-subtitle">届け出・登録された拾得物を写真や条件から探して、返却手続きへ進めます。</p>
+      </div>
+
+      <div class="top-nav-buttons">
+        <a href="match-results.html" class="btn-ai-match">AIマッチングを見る</a>
+        <a href="mypage.html" class="btn-back-mypage">マイページへ戻る</a>
+      </div>
+    </div>
+
+    <!-- 検索フィルターフォーム -->
+    <section class="search-panel">
+      <form id="searchForm" class="search-form">
+        <div class="search-row">
+          <div class="search-group search-group-wide">
+            <label for="keywordInput">キーワード（品名・特徴・メモ）</label>
+            <input type="text" id="keywordInput" placeholder="例：Gucci、財布、定期入れ、キーホルダー..." />
+          </div>
+
+          <div class="search-group">
+            <label for="categorySelect">カテゴリ</label>
+            <select id="categorySelect">
+              <option value="ALL">すべてのカテゴリ</option>
+              <option value="財布">財布</option>
+              <option value="スマートフォン">スマートフォン</option>
+              <option value="鍵">鍵</option>
+              <option value="バッグ・かばん">バッグ・かばん</option>
+              <option value="カード・身分証">カード・身分証</option>
+              <option value="イヤホン・電子機器">イヤホン・電子機器</option>
+              <option value="傘">傘</option>
+              <option value="衣類・アクセサリー">衣類・アクセサリー</option>
+              <option value="その他">その他</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="search-row">
+          <div class="search-group">
+            <label for="locationInput">拾得場所</label>
+            <input type="text" id="locationInput" placeholder="例：岡山駅、図書館、中央改札..." />
+          </div>
+
+          <div class="search-group">
+            <label for="colorInput">色</label>
+            <input type="text" id="colorInput" placeholder="例：黒、白、赤、ネイビー..." />
+          </div>
+
+          <div class="search-actions">
+            <button type="submit" class="btn-search">検索する</button>
+            <button type="button" id="resetBtn" class="btn-reset">クリア</button>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <!-- 検索結果件数バー -->
+    <div class="results-bar">
+      <span id="resultsCount">読み込み中...</span>
+    </div>
+
+    <!-- 拾得物カード一覧 -->
+    <section id="itemsGrid" class="items-grid">
+      <p class="status-message">拾得物を読み込んでいます...</p>
+    </section>
+  </main>
+
+  <script src="js/found-items.js"></script>
+</body>
+</html>

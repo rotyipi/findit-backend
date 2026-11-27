@@ -89,7 +89,7 @@ function renderMatches(matches) {
               </div>
             </div>
             <div class="badges">${badges}</div>
-            <a href="item-detail.html?publicId=${encodeURIComponent(detailId)}&item_id=${encodeURIComponent(detailId)}" class="btn">詳細を確認する</a>
+            <a href="detail.html?publicId=${encodeURIComponent(detailId)}&item_id=${encodeURIComponent(detailId)}" class="btn">詳細を確認する</a>
           </div>
         </div>
       `;

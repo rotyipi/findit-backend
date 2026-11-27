@@ -2,7 +2,11 @@ const API_HOST = window.location.hostname || "127.0.0.1";
 const API_BASE_URL = `http://${API_HOST}:8000`;
 
 const urlParams = new URLSearchParams(window.location.search);
-const targetId = urlParams.get("publicId") || "FOUND-20261110-0003";
+const targetId =
+  urlParams.get("publicId") ||
+  urlParams.get("item_id") ||
+  urlParams.get("id") ||
+  "FOUND-20261110-0003";
 
 const STATUS_LABELS = {
   ACTIVE: "有効 (未解決)",
@@ -10,22 +14,39 @@ const STATUS_LABELS = {
   CLOSED: "公開終了"
 };
 
+function getAuthData() {
+  try {
+    return JSON.parse(localStorage.getItem("findit_auth_user") || "null");
+  } catch (_) {
+    return null;
+  }
+}
+
+function getCurrentUserId() {
+  const auth = getAuthData();
+  if (!auth) return null;
+  if (auth.user) {
+    return Number(auth.user.userId || auth.user.user_id || auth.user.id) || null;
+  }
+  return Number(auth.userId || auth.user_id || auth.id) || null;
+}
+
 function getAuthHeaders(includeJson = false) {
   const headers = {};
   if (includeJson) {
     headers["Content-Type"] = "application/json";
   }
-  try {
-    const auth = JSON.parse(localStorage.getItem("findit_auth_user") || "null");
-    if (auth && auth.accessToken) {
-      headers["Authorization"] = `Bearer ${auth.accessToken}`;
-    }
-  } catch (_) {}
+  const auth = getAuthData();
+  if (auth && auth.accessToken) {
+    headers["Authorization"] = `Bearer ${auth.accessToken}`;
+  }
   return headers;
 }
 
 async function fetchItemDetail() {
   const detailContainer = document.getElementById("detail-content");
+  const ownerSection = document.getElementById("owner-controls-section");
+  const returnSection = document.getElementById("return-procedure-section");
 
   try {
     const response = await fetch(`${API_BASE_URL}/api/v1/items/${encodeURIComponent(targetId)}`, {
@@ -42,28 +63,66 @@ async function fetchItemDetail() {
     if (item.status) {
       document.getElementById("status-select").value = item.status;
     }
+
+    // 自分の登録アイテムか他人の登録アイテムかを判定してUIを出し分け
+    const loginUserId = getCurrentUserId();
+    const itemOwnerId = Number(item.userId || item.user_id);
+    const isMyPost = Boolean(loginUserId && itemOwnerId && loginUserId === itemOwnerId);
+
+    if (isMyPost) {
+      // ① 自分の投稿 → ステータス更新・削除を表示
+      if (ownerSection) ownerSection.style.display = "block";
+      if (returnSection) returnSection.style.display = "none";
+    } else {
+      // ② 他人の投稿 → 削除は非表示にし、返却手続き画面（return-request.html）へのボタンを表示
+      if (ownerSection) ownerSection.style.display = "none";
+      if (returnSection) {
+        returnSection.style.display = "block";
+        const resolvedId = item.publicId || item.public_id || targetId;
+        const goReturnBtn = document.getElementById("go-return-page-btn");
+        const guideText = document.getElementById("return-guide-text");
+
+        if (goReturnBtn) {
+          goReturnBtn.href = `return-request.html?publicId=${encodeURIComponent(resolvedId)}`;
+        }
+
+        if (item.status && item.status !== "ACTIVE") {
+          if (goReturnBtn) {
+            goReturnBtn.classList.add("disabled");
+            goReturnBtn.textContent = "このアイテムは受付を終了しています";
+          }
+          if (guideText) {
+            guideText.textContent = "※すでに解決済み（返却済み）または公開終了となっているため手続きできません。";
+          }
+        }
+      }
+    }
   } catch (error) {
     console.error("詳細取得エラー:", error);
     detailContainer.innerHTML = `
       <p class="msg-error">対象ID（${escapeHtml(targetId)}）の詳細情報を取得できませんでした。</p>
     `;
+    if (ownerSection) ownerSection.style.display = "none";
+    if (returnSection) returnSection.style.display = "none";
   }
 }
 
 function renderItemDetail(item) {
   const detailContainer = document.getElementById("detail-content");
 
-  const imageUrl = item.imageUrl && item.imageUrl.startsWith("/")
-    ? `${API_BASE_URL}${item.imageUrl}`
-    : item.imageUrl;
+  const rawImg = item.imageUrl || item.image_url;
+  const imageUrl = rawImg && rawImg.startsWith("/")
+    ? `${API_BASE_URL}${rawImg}`
+    : rawImg;
 
   const imageHtml = imageUrl
     ? `<img src="${escapeHtml(imageUrl)}" alt="登録画像" class="detail-image">`
     : "";
 
   const statusText = STATUS_LABELS[item.status] || item.status || "不明";
-  const formattedDate = item.eventDatetime
-    ? new Date(item.eventDatetime).toLocaleString("ja-JP")
+  const rawDate = item.eventDatetime || item.event_datetime;
+  const formattedDate = rawDate
+    ? new Date(rawDate).toLocaleString("ja-JP")
     : "未設定";
 
   detailContainer.innerHTML = `
@@ -71,7 +130,7 @@ function renderItemDetail(item) {
     <table class="detail-table">
       <tr>
         <th>公開ID</th>
-        <td>${escapeHtml(item.publicId || targetId)}</td>
+        <td>${escapeHtml(item.publicId || item.public_id || targetId)}</td>
       </tr>
       <tr>
         <th>名称</th>
@@ -141,6 +200,51 @@ async function updateStatus() {
   }
 }
 
+async function deleteItem() {
+  const deleteBtn = document.getElementById("delete-item-btn");
+  const deleteMsg = document.getElementById("delete-msg");
+  const userId = getCurrentUserId();
+
+  const confirmed = window.confirm(
+    "この登録内容を本当に削除しますか？\n削除すると一覧やAIマッチング結果からも完全に消去されます。"
+  );
+  if (!confirmed) return;
+
+  deleteBtn.disabled = true;
+  deleteBtn.textContent = "削除中...";
+  deleteMsg.className = "msg-loading";
+  deleteMsg.textContent = "削除処理を実行しています...";
+
+  try {
+    const query = userId ? `?user_id=${encodeURIComponent(userId)}` : "";
+    const response = await fetch(
+      `${API_BASE_URL}/api/v1/items/${encodeURIComponent(targetId)}${query}`,
+      {
+        method: "DELETE",
+        headers: getAuthHeaders(false)
+      }
+    );
+
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      throw new Error(errData.detail || `削除失敗 (${response.status})`);
+    }
+
+    deleteMsg.className = "msg-success";
+    deleteMsg.textContent = "登録内容を削除しました。登録一覧画面へ移動します...";
+
+    setTimeout(() => {
+      window.location.href = "my-items.html";
+    }, 600);
+  } catch (error) {
+    console.error("削除エラー:", error);
+    deleteMsg.className = "msg-error";
+    deleteMsg.textContent = error.message || "削除に失敗しました。";
+    deleteBtn.disabled = false;
+    deleteBtn.textContent = "この登録を削除する";
+  }
+}
+
 function escapeHtml(str) {
   if (str === null || str === undefined) return "";
   return String(str)
@@ -154,4 +258,9 @@ function escapeHtml(str) {
 document.addEventListener("DOMContentLoaded", () => {
   fetchItemDetail();
   document.getElementById("update-status-btn").addEventListener("click", updateStatus);
+
+  const deleteBtn = document.getElementById("delete-item-btn");
+  if (deleteBtn) {
+    deleteBtn.addEventListener("click", deleteItem);
+  }
 });
