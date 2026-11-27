@@ -269,6 +269,8 @@ async def create_item(
     category: str = Form(...),
     event_datetime: str = Form(...),
     location: str = Form(...),
+    latitude: str = Form(None),
+    longitude: str = Form(None),
     color: str = Form(None),
     description: str = Form(None),
     image: UploadFile = File(None),
@@ -287,10 +289,22 @@ async def create_item(
         with open(img_path, "wb") as f:
             f.write(img_bytes)
 
+    lat_val = float(latitude) if latitude not in (None, "") else None
+    lng_val = float(longitude) if longitude not in (None, "") else None
+
     new_item = models.Item(
-        public_id=public_id, user_id=current_user.user_id, item_type=item_type, name=name,
-        category=category, color=color, description=description,
-        event_datetime=datetime.fromisoformat(event_datetime), location=location, image_path=img_path
+        public_id=public_id,
+        user_id=current_user.user_id,
+        item_type=item_type,
+        name=name,
+        category=category,
+        color=color,
+        description=description,
+        event_datetime=datetime.fromisoformat(event_datetime),
+        location=location,
+        latitude=lat_val,
+        longitude=lng_val,
+        image_path=img_path
     )
     db.add(new_item)
     db.commit()
@@ -390,6 +404,8 @@ def get_item_matches(
             "description": candidate.description,
             "eventDatetime": candidate.event_datetime.isoformat(),
             "location": candidate.location,
+            "latitude": float(candidate.latitude) if candidate.latitude is not None else None,
+            "longitude": float(candidate.longitude) if candidate.longitude is not None else None,
             "status": candidate.status,
             "totalScore": float(match.total_score),
             "imageSimilarity": float(match.image_similarity or 0),
