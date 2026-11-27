@@ -1,6 +1,8 @@
 const API_HOST = window.location.hostname || "127.0.0.1";
 const API_BASE_URL = `http://${API_HOST}:8000`;
 
+const VALUABLE_CATEGORIES = ["財布", "スマートフォン", "鍵", "カード・身分証"];
+
 const urlParams = new URLSearchParams(window.location.search);
 const targetId =
   urlParams.get("publicId") ||
@@ -86,6 +88,9 @@ async function fetchItemDetail() {
           goReturnBtn.href = `return-request.html?publicId=${encodeURIComponent(resolvedId)}`;
         }
 
+        const isValuable = VALUABLE_CATEGORIES.includes(item.category);
+        const policeStation = (item.police_station || "").trim();
+
         if (item.status && item.status !== "ACTIVE") {
           if (goReturnBtn) {
             goReturnBtn.classList.add("disabled");
@@ -94,6 +99,9 @@ async function fetchItemDetail() {
           if (guideText) {
             guideText.textContent = "※すでに解決済み（返却済み）または公開終了となっているため手続きできません。";
           }
+        } else if (guideText && (policeStation || isValuable)) {
+          const stationText = policeStation ? `「${policeStation}」` : "届け出先の交番・警察署";
+          guideText.textContent = `このアイテムは貴重品のため、トラブル防止の観点から${stationText}での受け取りとなります。返却手続き画面から確認・連絡を進めてください。`;
         }
       }
     }
@@ -125,8 +133,35 @@ function renderItemDetail(item) {
     ? new Date(rawDate).toLocaleString("ja-JP")
     : "未設定";
 
+  const isValuable = VALUABLE_CATEGORIES.includes(item.category);
+  const policeStation = (item.police_station || "").trim();
+  const showPoliceInfo = Boolean(policeStation || (item.item_type === "FOUND" && isValuable));
+
+  const policeNoticeHtml = showPoliceInfo
+    ? `
+      <div style="background:#fffbeb;border:1px solid #f59e0b;border-radius:10px;padding:12px 14px;margin-bottom:14px;">
+        <p style="margin:0 0 4px;font-size:13px;font-weight:800;color:#b45309;">
+          🚔 届け出先の交番・警察署（貴重品保管先）
+        </p>
+        <p style="margin:0;font-size:15px;font-weight:700;color:#78350f;">
+          ${escapeHtml(policeStation || "最寄りの交番・警察署（返却手続き画面で確認）")}
+        </p>
+      </div>
+    `
+    : "";
+
+  const policeRowHtml = showPoliceInfo
+    ? `
+      <tr>
+        <th>届け出先の交番・警察署</th>
+        <td style="color:#b45309;font-weight:700;">${escapeHtml(policeStation || "未入力（返却手続き画面で確認）")}</td>
+      </tr>
+    `
+    : "";
+
   detailContainer.innerHTML = `
     ${imageHtml}
+    ${policeNoticeHtml}
     <table class="detail-table">
       <tr>
         <th>公開ID</th>
@@ -148,6 +183,7 @@ function renderItemDetail(item) {
         <th>場所</th>
         <td>${escapeHtml(item.location || "-")}</td>
       </tr>
+      ${policeRowHtml}
       <tr>
         <th>説明</th>
         <td>${escapeHtml(item.description || "説明なし")}</td>

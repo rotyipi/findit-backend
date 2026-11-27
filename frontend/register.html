@@ -25,7 +25,6 @@
   </header>
 
   <main class="register-container">
-    <!-- 上部タイトル＆マイページへ戻るボタン -->
     <div class="register-top-bar">
       <div>
         <h1 class="register-page-title">アイテムを登録する</h1>
@@ -34,11 +33,10 @@
       <a href="mypage.html" class="btn-back-mypage">マイページへ戻る</a>
     </div>
 
-    <!-- 登録フォームカード -->
     <div class="register-card">
       <form id="itemForm" action="/api/v1/items" method="POST" enctype="multipart/form-data">
         
-        <!-- 登録種別（Pairs風の2択選択カード） -->
+        <!-- 登録種別 -->
         <div class="form-group">
           <label class="form-label">
             登録種別 <span class="badge-required">必須</span>
@@ -70,7 +68,7 @@
           <input type="text" id="name" name="name" class="form-control" maxlength="50" placeholder="例：黒の革製財布、iPhone 15、家の鍵" required>
         </div>
 
-        <!-- カテゴリ ＆ 色（横並び2カラム） -->
+        <!-- カテゴリ ＆ 色 -->
         <div class="form-row-2col">
           <div class="form-group">
             <label class="form-label" for="category">
@@ -98,6 +96,29 @@
           </div>
         </div>
 
+        <!-- 貴重品（財布・スマホ・鍵・カード類）拾得時のみ自動表示される警告＆交番入力欄 -->
+        <div id="policeNoticeBox" style="display: none; background: #fffbeb; border: 1px solid #f59e0b; border-radius: 12px; padding: 16px; margin-bottom: 18px;">
+          <p style="margin: 0 0 8px; font-size: 14px; font-weight: 800; color: #b45309;">
+            ⚠️ 貴重品の拾得に関する重要なお知らせ
+          </p>
+          <p style="margin: 0 0 12px; font-size: 13px; color: #78350f; line-height: 1.55;">
+            財布・スマートフォン・鍵・カード類などトラブルになりやすい貴重品は、当事者同士の直接受け渡しではなく、<strong>必ず最寄りの交番・警察署（または施設内の遺失物取扱窓口）へ届け出てください。</strong>
+          </p>
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" for="police_station" style="color: #78350f;">
+              届け出た交番・警察署（または保管窓口） <span class="badge-required">必須</span>
+            </label>
+            <input
+              type="text"
+              id="police_station"
+              name="police_station"
+              class="form-control"
+              maxlength="100"
+              placeholder="例：岡山駅前交番、岡山中央警察署 遺失物係"
+            >
+          </div>
+        </div>
+
         <!-- 画像アップロード -->
         <div class="form-group">
           <label class="form-label" for="image">
@@ -109,7 +130,7 @@
           </div>
         </div>
 
-        <!-- 日時 ＆ 場所（横並び2カラム） -->
+        <!-- 日時 ＆ 場所 -->
         <div class="form-row-2col">
           <div class="form-group">
             <label class="form-label" for="event_datetime">

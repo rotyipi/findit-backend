@@ -1,7 +1,9 @@
 const API_HOST = window.location.hostname || "127.0.0.1";
 const API_BASE_URL = `http://${API_HOST}:8000`;
 
-// login.js と同じキー（findit_auth_user）から認証情報を取得
+// トラブルになりやすい貴重品カテゴリ
+const VALUABLE_CATEGORIES = ["財布", "スマートフォン", "鍵", "カード・身分証"];
+
 function getAuthData() {
   const raw = localStorage.getItem("findit_auth_user");
   if (!raw) return null;
@@ -13,7 +15,6 @@ function getAuthData() {
   }
 }
 
-// ユーザーIDを取得（userオブジェクト または /api/v1/auth/me から解決）
 async function resolveUserId(auth) {
   if (!auth) return null;
 
@@ -22,7 +23,6 @@ async function resolveUserId(auth) {
     if (id) return String(id);
   }
 
-  // userオブジェクト内にIDが見当たらない場合は /api/v1/auth/me から取得
   if (auth.accessToken) {
     try {
       const res = await fetch(`${API_BASE_URL}/api/v1/auth/me`, {
@@ -43,19 +43,47 @@ async function resolveUserId(auth) {
   return null;
 }
 
+function updatePoliceNoticeVisibility() {
+  const selectedType = document.querySelector('input[name="item_type"]:checked')?.value;
+  const category = document.getElementById("category").value;
+  const noticeBox = document.getElementById("policeNoticeBox");
+  const policeInput = document.getElementById("police_station");
+
+  if (!noticeBox || !policeInput) return;
+
+  const isFoundValuable =
+    selectedType === "FOUND" && VALUABLE_CATEGORIES.includes(category);
+
+  if (isFoundValuable) {
+    noticeBox.style.display = "block";
+    policeInput.required = true;
+  } else {
+    noticeBox.style.display = "none";
+    policeInput.required = false;
+    policeInput.value = "";
+  }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("itemForm");
   const submitBtn = document.getElementById("submitBtn");
   const messageDiv = document.getElementById("form-message");
+  const categorySelect = document.getElementById("category");
+  const typeRadios = document.querySelectorAll('input[name="item_type"]');
+
+  typeRadios.forEach((radio) => {
+    radio.addEventListener("change", updatePoliceNoticeVisibility);
+  });
+  categorySelect.addEventListener("change", updatePoliceNoticeVisibility);
+  updatePoliceNoticeVisibility();
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
 
-    // 画像サイズチェック（5MB上限）
     const imageInput = document.getElementById("image");
     if (imageInput.files.length > 0) {
       const file = imageInput.files[0];
-      const maxSize = 5 * 1024 * 1024; // 5MB
+      const maxSize = 5 * 1024 * 1024;
       if (file.size > maxSize) {
         messageDiv.style.color = "#dc2626";
         messageDiv.textContent = "画像サイズは5MB以下にしてください。";
@@ -63,7 +91,6 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
 
-    // ログイン状態と user_id の確認
     const auth = getAuthData();
     const userId = await resolveUserId(auth);
 
@@ -82,7 +109,6 @@ document.addEventListener("DOMContentLoaded", () => {
       const formData = new FormData(form);
       formData.append("user_id", userId);
 
-      // 画像が選択されていない場合は空ファイルを送らないように削除
       if (imageInput.files.length === 0) {
         formData.delete("image");
       }
@@ -99,8 +125,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        console.error("サーバーエラー詳細:", errorData);
-
         let errorMessage = `登録に失敗しました (${response.status})`;
         if (Array.isArray(errorData.detail)) {
           errorMessage = errorData.detail
@@ -112,7 +136,6 @@ document.addEventListener("DOMContentLoaded", () => {
         } else if (typeof errorData.detail === "string") {
           errorMessage = errorData.detail;
         }
-
         throw new Error(errorMessage);
       }
 
