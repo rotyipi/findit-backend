@@ -18,7 +18,6 @@ uploads/*
 # 環境変数・パスワードファイル
 .env
 *.env
-database.py
 
 # VSCode設定
 .vscode/

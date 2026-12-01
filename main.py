@@ -1,68 +1,144 @@
+import os
+import uuid
+import json
+import asyncio
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
+from typing import Optional
+
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy.orm import Session
-from datetime import datetime, timedelta
-import os, uuid, json
-
-from database import get_db, engine, Base
-import models, schemas, auth, ai
-from email_utils import send_otp_email
+from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from pydantic import BaseModel
+from sqlalchemy import text, inspect
+from sqlalchemy.orm import Session
+
+import models
+import schemas
+import auth
+import ai
+from database import engine, get_db, SessionLocal
+from email_utils import send_otp_email
+
+# 公開URL（クラウドデプロイ時は環境変数 BASE_URL に Render の URL を設定）
+BASE_URL = os.getenv("BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+
+# 受け取り完了（RESOLVED）から自動削除するまでの時間（分）
+# ※テスト用は 10分（本番で24時間後にしたい場合は 60 * 24 に変更）
+AUTO_DELETE_AFTER_MINUTES = 60 * 24
+
+# DBテーブルの自動作成
+models.Base.metadata.create_all(bind=engine)
+
+# 既存の MySQL テーブルに不足カラムが無ければ自動追加
+with engine.begin() as conn:
+    inspector = inspect(conn)
+    if "items" in inspector.get_table_names():
+        columns = [col["name"] for col in inspector.get_columns("items")]
+        if "police_station" not in columns:
+            conn.execute(text("ALTER TABLE items ADD COLUMN police_station VARCHAR(100) NULL AFTER location"))
+        if "resolved_at" not in columns:
+            conn.execute(text("ALTER TABLE items ADD COLUMN resolved_at DATETIME NULL AFTER status"))
+        if "latitude" not in columns:
+            conn.execute(text("ALTER TABLE items ADD COLUMN latitude DOUBLE NULL AFTER location"))
+        if "longitude" not in columns:
+            conn.execute(text("ALTER TABLE items ADD COLUMN longitude DOUBLE NULL AFTER latitude"))
 
 
-Base.metadata.create_all(bind=engine)
-app = FastAPI(title="FIND IT API")
+def permanently_delete_item(db: Session, item: models.Item):
+    """アイテム本体と関連データ（AIマッチング・特徴量・返却申請・チャット・画像ファイル）を完全削除"""
+    db.query(models.Match).filter(
+        (models.Match.lost_item_id == item.item_id)
+        | (models.Match.found_item_id == item.item_id)
+    ).delete(synchronize_session=False)
 
+    db.query(models.ItemFeature).filter(
+        models.ItemFeature.item_id == item.item_id
+    ).delete(synchronize_session=False)
+
+    reqs = db.query(models.ReturnRequest).filter(models.ReturnRequest.item_id == item.item_id).all()
+    for r in reqs:
+        db.query(models.ReturnMessage).filter(
+            models.ReturnMessage.request_id == r.request_id
+        ).delete(synchronize_session=False)
+        db.delete(r)
+
+    if item.image_path and os.path.exists(item.image_path):
+        try:
+            os.remove(item.image_path)
+        except OSError:
+            pass
+
+    db.delete(item)
+
+
+async def cleanup_expired_resolved_items():
+    """バックグラウンドで定期実行：受け取り完了から一定時間経過した投稿を自動削除"""
+    while True:
+        try:
+            db = SessionLocal()
+            try:
+                cutoff = datetime.utcnow() - timedelta(minutes=AUTO_DELETE_AFTER_MINUTES)
+                expired_items = (
+                    db.query(models.Item)
+                    .filter(
+                        models.Item.status == "RESOLVED",
+                        models.Item.resolved_at.isnot(None),
+                        models.Item.resolved_at <= cutoff,
+                    )
+                    .all()
+                )
+                if expired_items:
+                    for item in expired_items:
+                        print(f"[AUTO-DELETE] 受け取り完了から{AUTO_DELETE_AFTER_MINUTES}分経過のため削除: {item.public_id}")
+                        permanently_delete_item(db, item)
+                    db.commit()
+            finally:
+                db.close()
+        except Exception as e:
+            print(f"[AUTO-DELETE ERROR] {e}")
+
+        await asyncio.sleep(30)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    task = asyncio.create_task(cleanup_expired_resolved_items())
+    yield
+    task.cancel()
+
+
+app = FastAPI(title="FIND IT API", lifespan=lifespan)
 
 # JWT認証の設定
 security = HTTPBearer(auto_error=False)
 
 
-# ログイン中のユーザーを取得する
 def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db)
 ):
-    # トークンが送られていない場合
     if credentials is None:
-        raise HTTPException(
-            status_code=401,
-            detail="ログインが必要です"
-        )
+        raise HTTPException(status_code=401, detail="ログインが必要です")
 
-    # JWTを検証する
     token = credentials.credentials
     payload = auth.verify_access_token(token)
-
     if not payload:
-        raise HTTPException(
-            status_code=401,
-            detail="認証情報が無効または期限切れです"
-        )
+        raise HTTPException(status_code=401, detail="認証情報が無効または期限切れです")
 
-    # トークンからユーザーIDを取得
     user_id = payload.get("sub")
-
     if not isinstance(user_id, str) or not user_id.isdigit():
-        raise HTTPException(
-            status_code=401,
-            detail="認証情報が正しくありません"
-        )
+        raise HTTPException(status_code=401, detail="認証情報が正しくありません")
 
-    # DBからユーザーを取得
-    user = db.query(models.User).filter(
-        models.User.user_id == int(user_id)
-    ).first()
-
+    user = db.query(models.User).filter(models.User.user_id == int(user_id)).first()
     if not user:
-        raise HTTPException(
-            status_code=401,
-            detail="ユーザーが見つかりません"
-        )
+        raise HTTPException(status_code=401, detail="ユーザーが見つかりません")
 
     return user
 
 
+# CORS設定
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -71,82 +147,182 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-
-# 開発終了後、公開するときは上のコードをこのコメントのコードに変更すること。
-#app.add_middleware(
-#    CORSMiddleware,
-#    allow_origins=[
-#        "http://127.0.0.1:5500"
-#    ],
-#    allow_credentials=False,
-#    allow_methods=["*"],
-#    allow_headers=["*"],
-#)
-
-os.makedirs("uploads", exist_ok=True)
+# 画像アップロード保存ディレクトリの作成と静的ファイル公開
+UPLOAD_DIR = "uploads"
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
 
 
-@app.post("/api/v1/auth/register")
-def register(user_in: schemas.UserRegister, db: Session = Depends(get_db)):
-    if db.query(models.User).filter(models.User.email == user_in.email).first():
-        raise HTTPException(400, "ERR-4001: メールアドレスが既に登録されています")
-
-    user = models.User(
-        email=user_in.email,
-        password_hash=auth.hash_password(user_in.password),
-        name=user_in.name
-    )
-    db.add(user)
-    db.commit()
-    db.refresh(user)
-
-    otp_code = auth.generate_otp()
-    otp_entry = models.Otp(
-        user_id=user.user_id,
-        otp_code=otp_code,
-        expires_at=datetime.utcnow() + timedelta(minutes=5)
-    )
-    db.add(otp_entry)
-    db.commit()
-
+# -----------------------------
+# 初回起動時サンプルデータ投入・最新化（テスト・デモ用）
+# -----------------------------
+def seed_initial_data():
+    db = SessionLocal()
     try:
-        send_otp_email(user.email, user.name, otp_code, purpose="新規登録")
-    except Exception as e:
-        print(f"[MAIL ERROR] {e}")
-        raise HTTPException(500, "認証メールの送信に失敗しました。メール送信設定を確認してください。")
+        demo_email = "station-desk@findit.example.com"
+        demo_user = db.query(models.User).filter(models.User.email == demo_email).first()
+        if not demo_user:
+            demo_user = models.User(
+                name="岡山駅 遺失物取扱窓口（サンプル）",
+                email=demo_email,
+                password_hash="demo1234",
+                role="USER",
+            )
+            db.add(demo_user)
+            db.commit()
+            db.refresh(demo_user)
+
+        now = datetime.now()
+        samples = [
+            {
+                "public_id": "FOUND-SAMPLE-0001",
+                "name": "黒色の二つ折りレザー財布",
+                "category": "財布",
+                "color": "黒",
+                "description": "改札付近のベンチで拾得し、交番へ届け出済みです。受け取り時は本人確認が必要です。",
+                "event_datetime": now - timedelta(hours=5),
+                "location": "岡山駅 中央改札付近",
+                "police_station": "岡山駅前交番",
+            },
+            {
+                "public_id": "FOUND-SAMPLE-0002",
+                "name": "白色のワイヤレスイヤホンケース",
+                "category": "イヤホン・電子機器",
+                "color": "白",
+                "description": "透明の保護カバーが付いたワイヤレスイヤホンです。",
+                "event_datetime": now - timedelta(days=1, hours=2),
+                "location": "イオンモール岡山 1F",
+                "police_station": None,
+            },
+            {
+                "public_id": "FOUND-SAMPLE-0003",
+                "name": "青いキーホルダー付きの鍵束",
+                "category": "鍵",
+                "color": "青",
+                "description": "鍵が2本と青いアクリルキーホルダーが付いています。交番へ届け出済みです。",
+                "event_datetime": now - timedelta(days=2),
+                "location": "岡山大学 津島キャンパス 図書館前",
+                "police_station": "岡山西警察署 津島交番",
+            },
+        ]
+
+        for s in samples:
+            existing = db.query(models.Item).filter(models.Item.public_id == s["public_id"]).first()
+            if existing:
+                existing.name = s["name"]
+                existing.category = s["category"]
+                existing.color = s["color"]
+                existing.description = s["description"]
+                existing.location = s["location"]
+                existing.police_station = s["police_station"]
+            else:
+                db.add(
+                    models.Item(
+                        public_id=s["public_id"],
+                        user_id=demo_user.user_id,
+                        item_type="FOUND",
+                        name=s["name"],
+                        category=s["category"],
+                        color=s["color"],
+                        description=s["description"],
+                        event_datetime=s["event_datetime"],
+                        location=s["location"],
+                        police_station=s["police_station"],
+                        status="ACTIVE",
+                    )
+                )
+        db.commit()
+    finally:
+        db.close()
+
+
+seed_initial_data()
+
+
+# -----------------------------
+# Pydantic リクエストスキーマ
+# -----------------------------
+class UserRegister(BaseModel):
+    name: str
+    email: str
+    password: str
+
+
+class UserLogin(BaseModel):
+    email: str
+    password: str
+
+
+class StatusUpdate(BaseModel):
+    status: str
+    user_id: Optional[int] = None
+
+
+class ReturnRequestCreate(BaseModel):
+    requester_user_id: int
+    contact_method: str
+    preferred_datetime: Optional[str] = None
+    preferred_location: Optional[str] = None
+    message: str
+
+
+class ReturnRequestStatusUpdate(BaseModel):
+    status: str  # APPROVED / COMPLETED / REJECTED
+    user_id: int
+
+
+class ReturnMessageCreate(BaseModel):
+    sender_user_id: int
+    message_text: str
+
+
+def find_item_by_identifier(db: Session, identifier: str):
+    """public_id（文字列）または item_id（整数）のどちらでもアイテムを検索"""
+    item = db.query(models.Item).filter(models.Item.public_id == identifier).first()
+    if not item and identifier.isdigit():
+        item = db.query(models.Item).filter(models.Item.item_id == int(identifier)).first()
+    return item
+
+
+# -----------------------------
+# 認証エンドポイント
+# -----------------------------
+@app.post("/api/v1/auth/register")
+def register_user(user: UserRegister, db: Session = Depends(get_db)):
+    existing = db.query(models.User).filter(models.User.email == user.email).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="このメールアドレスは既に登録されています")
+
+    new_user = models.User(
+        name=user.name,
+        email=user.email,
+        password_hash=user.password,
+    )
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
 
     return {
-        "status": "OTP_REQUIRED",
-        "userId": user.user_id,
-        "message": "入力されたメールアドレスに6桁の認証コードを送信しました"
+        "user_id": new_user.user_id,
+        "name": new_user.name,
+        "email": new_user.email,
     }
 
 
 @app.post("/api/v1/auth/login")
-def login(login_in: schemas.LoginRequest, db: Session = Depends(get_db)):
-    user = db.query(models.User).filter(models.User.email == login_in.email).first()
-    if not user or not auth.verify_password(login_in.password, user.password_hash):
-        raise HTTPException(401, "ERR-4010: メールアドレスまたはパスワードが正しくありません")
-
-    otp_code = auth.generate_otp()
-    otp_entry = models.Otp(
-        user_id=user.user_id,
-        otp_code=otp_code,
-        expires_at=datetime.utcnow() + timedelta(minutes=5)
+def login_user(user: UserLogin, db: Session = Depends(get_db)):
+    db_user = (
+        db.query(models.User)
+        .filter(models.User.email == user.email, models.User.password_hash == user.password)
+        .first()
     )
-    db.add(otp_entry)
-    db.commit()
-
-    try:
-        send_otp_email(user.email, user.name, otp_code, purpose="ログイン")
-    except Exception as e:
-        print(f"[MAIL ERROR] {e}")
-        raise HTTPException(500, "認証メールの送信に失敗しました。メール送信設定を確認してください。")
+    if not db_user:
+        raise HTTPException(status_code=401, detail="メールアドレスまたはパスワードが正しくありません")
 
     return {
-        "status": "OTP_REQUIRED",
-        "userId": user.user_id,
-        "message": "登録メールアドレスに認証コードを送信しました"
+        "user_id": db_user.user_id,
+        "name": db_user.name,
+        "email": db_user.email,
     }
 
 
@@ -181,14 +357,12 @@ def update_user(user_id: int, user_in: schemas.UserUpdateRequest, db: Session = 
     if not user:
         raise HTTPException(404, "ERR-4040: ユーザーが見つかりません")
 
-    # 表示名の更新
     if user_in.name is not None:
         trimmed_name = user_in.name.strip()
         if not trimmed_name:
             raise HTTPException(400, "表示名を入力してください")
         user.name = trimmed_name
 
-    # メールアドレスの更新（重複チェック付き）
     if user_in.email is not None and user_in.email != user.email:
         existing = db.query(models.User).filter(
             models.User.email == user_in.email,
@@ -198,7 +372,6 @@ def update_user(user_id: int, user_in: schemas.UserUpdateRequest, db: Session = 
             raise HTTPException(400, "ERR-4001: このメールアドレスは既に使用されています")
         user.email = user_in.email
 
-    # パスワードの更新（入力があった場合のみハッシュ化して上書き）
     if user_in.password is not None and user_in.password != "":
         if len(user_in.password) < 6:
             raise HTTPException(400, "パスワードは6文字以上で入力してください")
@@ -224,102 +397,117 @@ def withdraw_user(
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    # 自分以外のユーザーは退会させられない
     if user_id != current_user.user_id:
-        raise HTTPException(
-            status_code=403,
-            detail="他のユーザーのアカウントは削除できません"
-        )
+        raise HTTPException(status_code=403, detail="他のユーザーのアカウントは削除できません")
 
     user = current_user
-
-    if not user:
-        raise HTTPException(404, "ERR-4040: ユーザーが見つかりません")
-
-    # 1. OTP履歴を削除
     db.query(models.Otp).filter(models.Otp.user_id == user_id).delete()
 
-    # 2. ユーザーが登録したアイテム・特徴量・マッチング結果・画像ファイルを削除
     user_items = db.query(models.Item).filter(models.Item.user_id == user_id).all()
     for item in user_items:
-        db.query(models.Match).filter(
-            (models.Match.lost_item_id == item.item_id) |
-            (models.Match.found_item_id == item.item_id)
-        ).delete(synchronize_session=False)
-        db.query(models.ItemFeature).filter(models.ItemFeature.item_id == item.item_id).delete()
+        permanently_delete_item(db, item)
 
-        if item.image_path and os.path.exists(item.image_path):
-            try:
-                os.remove(item.image_path)
-            except OSError:
-                pass
-
-        db.delete(item)
-
-    # 3. ユーザー本体を削除
     db.delete(user)
     db.commit()
     return {"status": "SUCCESS", "message": "退会処理が完了しました"}
 
 
+# -----------------------------
+# アイテム登録 ＆ AIマッチング実行
+# -----------------------------
 @app.post("/api/v1/items")
 async def create_item(
+    user_id: Optional[int] = Form(None),
     item_type: str = Form(...),
     name: str = Form(...),
     category: str = Form(...),
+    color: Optional[str] = Form(None),
+    description: Optional[str] = Form(None),
     event_datetime: str = Form(...),
     location: str = Form(...),
-    latitude: str = Form(None),
-    longitude: str = Form(None),
-    color: str = Form(None),
-    description: str = Form(None),
-    image: UploadFile = File(None),
+    latitude: Optional[str] = Form(None),
+    longitude: Optional[str] = Form(None),
+    police_station: Optional[str] = Form(None),
+    image: Optional[UploadFile] = File(None),
     db: Session = Depends(get_db),
-    current_user: models.User = Depends(get_current_user)
 ):
-    date_str = datetime.now().strftime("%Y%m%d")
-    count = db.query(models.Item).filter(models.Item.public_id.like(f"{item_type}-{date_str}-%")).count() + 1
-    public_id = f"{item_type}-{date_str}-{count:04d}"
+    if user_id is None:
+        raise HTTPException(status_code=400, detail="ユーザーIDが必要です")
 
-    img_path, img_bytes = None, None
-    if image:
-        img_bytes = await image.read()
-        filename = f"{uuid.uuid4()}_{image.filename}"
-        img_path = os.path.join("uploads", filename)
-        with open(img_path, "wb") as f:
-            f.write(img_bytes)
+    today_str = datetime.now().strftime("%Y%m%d")
+    prefix = f"{item_type}-{today_str}-"
+    count = db.query(models.Item).filter(models.Item.public_id.like(f"{prefix}%")).count()
+    public_id = f"{prefix}{count + 1:04d}"
 
+    try:
+        parsed_dt = datetime.fromisoformat(event_datetime)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="日時の形式が不正です")
+
+    image_path = None
+    embedding_json = None
+    if image and image.filename:
+        image_bytes = await image.read()
+        if image_bytes:
+            safe_name = f"{uuid.uuid4()}_{os.path.basename(image.filename)}"
+            save_path = os.path.join(UPLOAD_DIR, safe_name)
+            with open(save_path, "wb") as f:
+                f.write(image_bytes)
+            image_path = f"{UPLOAD_DIR}/{safe_name}"
+            embedding_json = ai.extract_hsv_features(image_bytes)
+
+    clean_police = police_station.strip() if police_station and police_station.strip() else None
     lat_val = float(latitude) if latitude not in (None, "") else None
     lng_val = float(longitude) if longitude not in (None, "") else None
 
     new_item = models.Item(
         public_id=public_id,
-        user_id=current_user.user_id,
+        user_id=user_id,
         item_type=item_type,
         name=name,
         category=category,
         color=color,
         description=description,
-        event_datetime=datetime.fromisoformat(event_datetime),
+        event_datetime=parsed_dt,
         location=location,
         latitude=lat_val,
         longitude=lng_val,
-        image_path=img_path
+        police_station=clean_police,
+        image_path=image_path,
+        status="ACTIVE",
     )
     db.add(new_item)
     db.commit()
     db.refresh(new_item)
 
-    feat_json = ai.extract_hsv_features(img_bytes) if img_bytes else None
-    feat = models.ItemFeature(item_id=new_item.item_id, embedding_json=feat_json, processing_status="COMPLETED")
-    db.add(feat)
-    db.commit()
+    feat = None
+    if embedding_json:
+        feat = models.ItemFeature(item_id=new_item.item_id, embedding_json=embedding_json)
+        db.add(feat)
+        db.commit()
+        db.refresh(feat)
 
+    # 反対種別の ACTIVE アイテムとAIマッチング
     opp_type = "FOUND" if item_type == "LOST" else "LOST"
-    opp_items = db.query(models.Item).filter(models.Item.item_type == opp_type, models.Item.status == "ACTIVE").all()
+    opp_items = (
+        db.query(models.Item)
+        .filter(models.Item.item_type == opp_type, models.Item.status == "ACTIVE")
+        .all()
+    )
 
     for opp in opp_items:
-        opp_feat = db.query(models.ItemFeature).filter(models.ItemFeature.item_id == opp.item_id).first()
+        if (
+            opp.category != new_item.category
+            and new_item.category != "その他"
+            and opp.category != "その他"
+        ):
+            continue
+
+        opp_feat = (
+            db.query(models.ItemFeature)
+            .filter(models.ItemFeature.item_id == opp.item_id)
+            .first()
+        )
         lost = new_item if item_type == "LOST" else opp
         found = opp if item_type == "LOST" else new_item
         lost_f = feat if item_type == "LOST" else opp_feat
@@ -327,93 +515,441 @@ async def create_item(
 
         score, sim, reasons = ai.calculate_match(lost, found, lost_f, found_f)
         if score >= 0.2:
-            match_rec = models.Match(lost_item_id=lost.item_id, found_item_id=found.item_id, image_similarity=sim, total_score=score, match_reason=reasons)
+            match_rec = models.Match(
+                lost_item_id=lost.item_id,
+                found_item_id=found.item_id,
+                image_similarity=sim,
+                total_score=score,
+                match_reason=reasons,
+            )
             db.merge(match_rec)
 
     db.commit()
-    return {"publicId": public_id, "itemId": new_item.item_id}
+
+    return {
+        "item_id": new_item.item_id,
+        "public_id": new_item.public_id,
+        "police_station": new_item.police_station,
+        "message": "登録とAIマッチングが完了しました",
+    }
 
 
-@app.get("/api/v1/items/{item_id}/matches")
-def get_item_matches(
-    item_id: int,
+# -----------------------------
+# 拾得物（または落し物）の一覧・検索API
+# -----------------------------
+@app.get("/api/v1/items")
+def search_items(
+    item_type: str = "FOUND",
+    keyword: Optional[str] = None,
+    category: Optional[str] = None,
+    location: Optional[str] = None,
+    color: Optional[str] = None,
+    status: str = "ACTIVE",
+    exclude_user_id: Optional[int] = None,
     db: Session = Depends(get_db),
-    current_user: models.User = Depends(get_current_user)
 ):
-    
-    # ① 指定された投稿を取得する
-    item = db.query(models.Item).filter(
-        models.Item.item_id == item_id
-    ).first()
+    query = db.query(models.Item).filter(models.Item.item_type == item_type)
 
-    # 投稿が存在しない、または自分の投稿ではない場合
-    if not item or item.user_id != current_user.user_id:
-        raise HTTPException(
-            status_code=404,
-            detail="投稿が見つかりません"
+    if exclude_user_id is not None:
+        query = query.filter(models.Item.user_id != exclude_user_id)
+
+    if status:
+        query = query.filter(models.Item.status == status)
+
+    if category and category != "ALL":
+        query = query.filter(models.Item.category == category)
+
+    if location:
+        query = query.filter(models.Item.location.contains(location))
+
+    if color:
+        query = query.filter(models.Item.color.contains(color))
+
+    if keyword:
+        kw = f"%{keyword}%"
+        query = query.filter(
+            (models.Item.name.like(kw))
+            | (models.Item.description.like(kw))
+            | (models.Item.location.like(kw))
+            | (models.Item.color.like(kw))
         )
-    
-    # ② 投稿の種類に応じてMatchテーブルを検索する
-    if item.item_type == "LOST":
-        matches = db.query(models.Match).filter(
-            models.Match.lost_item_id == item_id
-        ).order_by(models.Match.total_score.desc()).all()
 
-    elif item.item_type == "FOUND":
-        matches = db.query(models.Match).filter(
-            models.Match.found_item_id == item_id
-        ).order_by(models.Match.total_score.desc()).all()
+    items = query.order_by(models.Item.event_datetime.desc()).all()
 
-    else:
-        raise HTTPException(400, "投稿の種類が正しくありません")
-
-    # ③ マッチング候補の情報をまとめる
-    result = []
-
-    for match in matches:
-
-        # 相手側の投稿IDを取得する
-        if item.item_type == "LOST":
-            candidate_id = match.found_item_id
-        else:
-            candidate_id = match.lost_item_id
-
-        # 相手側の投稿情報を取得する
-        candidate = db.query(models.Item).filter(
-            models.Item.item_id == candidate_id,
-            models.Item.status == "ACTIVE"
-        ).first()
-
-        # 投稿が存在しない、またはACTIVEでない場合はスキップ
-        if not candidate:
-            continue
-
-        # 一致理由をJSON文字列からリストに変換する
-        try:
-            reasons = json.loads(match.match_reason) if match.match_reason else []
-        except (json.JSONDecodeError, TypeError):
-            reasons = []
-
-        # ④ 返却するデータをまとめる
-        result.append({
-            "itemId": candidate.item_id,
-            "publicId": candidate.public_id,
-            "name": candidate.name,
-            "category": candidate.category,
-            "color": candidate.color,
-            "description": candidate.description,
-            "eventDatetime": candidate.event_datetime.isoformat(),
-            "location": candidate.location,
-            "latitude": float(candidate.latitude) if candidate.latitude is not None else None,
-            "longitude": float(candidate.longitude) if candidate.longitude is not None else None,
-            "status": candidate.status,
-            "totalScore": float(match.total_score),
-            "imageSimilarity": float(match.image_similarity or 0),
-            "reasons": reasons
+    results = []
+    for item in items:
+        results.append({
+            "item_id": item.item_id,
+            "public_id": item.public_id,
+            "publicId": item.public_id,
+            "user_id": item.user_id,
+            "item_type": item.item_type,
+            "name": item.name,
+            "category": item.category,
+            "color": item.color,
+            "description": item.description,
+            "event_datetime": item.event_datetime.isoformat(),
+            "location": item.location,
+            "latitude": float(item.latitude) if getattr(item, "latitude", None) is not None else None,
+            "longitude": float(item.longitude) if getattr(item, "longitude", None) is not None else None,
+            "police_station": item.police_station,
+            "status": item.status,
+            "resolved_at": item.resolved_at.isoformat() if item.resolved_at else None,
+            "image_url": f"{BASE_URL}/{item.image_path}" if item.image_path else None,
         })
 
-    # ⑤ 結果を返す
+    return {"total": len(results), "items": results}
+
+
+# -----------------------------
+# マッチング結果取得
+# -----------------------------
+@app.get("/api/v1/items/{item_identifier}/matches")
+def get_item_matches(item_identifier: str, db: Session = Depends(get_db)):
+    target = find_item_by_identifier(db, item_identifier)
+    if not target:
+        raise HTTPException(status_code=404, detail="対象のアイテムが見つかりません")
+
+    if target.item_type == "LOST":
+        matches = (
+            db.query(models.Match)
+            .filter(models.Match.lost_item_id == target.item_id)
+            .order_by(models.Match.total_score.desc())
+            .all()
+        )
+    else:
+        matches = (
+            db.query(models.Match)
+            .filter(models.Match.found_item_id == target.item_id)
+            .order_by(models.Match.total_score.desc())
+            .all()
+        )
+
+    candidates = []
+    for m in matches:
+        cand_id = m.found_item_id if target.item_type == "LOST" else m.lost_item_id
+        cand = db.query(models.Item).filter(models.Item.item_id == cand_id).first()
+        if not cand or cand.status != "ACTIVE":
+            continue
+
+        try:
+            reasons_list = json.loads(m.match_reason) if m.match_reason else []
+        except Exception:
+            reasons_list = [m.match_reason] if m.match_reason else []
+
+        candidates.append({
+            "item_id": cand.item_id,
+            "itemId": cand.item_id,
+            "public_id": cand.public_id,
+            "publicId": cand.public_id,
+            "item_type": cand.item_type,
+            "name": cand.name,
+            "category": cand.category,
+            "color": cand.color,
+            "description": cand.description,
+            "event_datetime": cand.event_datetime.isoformat(),
+            "eventDatetime": cand.event_datetime.isoformat(),
+            "location": cand.location,
+            "latitude": float(cand.latitude) if getattr(cand, "latitude", None) is not None else None,
+            "longitude": float(cand.longitude) if getattr(cand, "longitude", None) is not None else None,
+            "police_station": cand.police_station,
+            "status": cand.status,
+            "image_url": f"{BASE_URL}/{cand.image_path}" if cand.image_path else None,
+            "imageUrl": f"{BASE_URL}/{cand.image_path}" if cand.image_path else None,
+            "total_score": round(m.total_score * 100),
+            "totalScore": float(m.total_score),
+            "image_similarity": round(m.image_similarity * 100),
+            "imageSimilarity": float(m.image_similarity or 0),
+            "reasons": reasons_list,
+            "matchReasons": reasons_list,
+        })
+
     return {
-        "itemId": item_id,
-        "matches": result
+        "target_item": {
+            "item_id": target.item_id,
+            "public_id": target.public_id,
+            "item_type": target.item_type,
+            "name": target.name,
+            "category": target.category,
+            "color": target.color,
+            "event_datetime": target.event_datetime.isoformat(),
+            "location": target.location,
+            "police_station": target.police_station,
+            "image_url": f"{BASE_URL}/{target.image_path}" if target.image_path else None,
+        },
+        "matches": candidates,
+    }
+
+
+# -----------------------------
+# アイテム詳細取得・ステータス更新・削除
+# -----------------------------
+@app.get("/api/v1/items/{item_identifier}")
+def get_item_detail(item_identifier: str, db: Session = Depends(get_db)):
+    item = find_item_by_identifier(db, item_identifier)
+    if not item:
+        raise HTTPException(status_code=404, detail="アイテムが見つかりません")
+
+    return {
+        "item_id": item.item_id,
+        "public_id": item.public_id,
+        "publicId": item.public_id,
+        "user_id": item.user_id,
+        "item_type": item.item_type,
+        "name": item.name,
+        "category": item.category,
+        "color": item.color,
+        "description": item.description,
+        "event_datetime": item.event_datetime.isoformat(),
+        "location": item.location,
+        "latitude": float(item.latitude) if getattr(item, "latitude", None) is not None else None,
+        "longitude": float(item.longitude) if getattr(item, "longitude", None) is not None else None,
+        "police_station": item.police_station,
+        "status": item.status,
+        "resolved_at": item.resolved_at.isoformat() if item.resolved_at else None,
+        "auto_delete_minutes": AUTO_DELETE_AFTER_MINUTES,
+        "image_url": f"{BASE_URL}/{item.image_path}" if item.image_path else None,
+    }
+
+
+@app.patch("/api/v1/items/{item_identifier}/status")
+def update_item_status(
+    item_identifier: str,
+    payload: StatusUpdate,
+    db: Session = Depends(get_db),
+):
+    item = find_item_by_identifier(db, item_identifier)
+    if not item:
+        raise HTTPException(status_code=404, detail="アイテムが見つかりません")
+
+    if payload.user_id is not None and item.user_id != payload.user_id:
+        raise HTTPException(status_code=403, detail="自分が登録したアイテムのみステータスを更新できます")
+
+    item.status = payload.status
+    if payload.status == "RESOLVED":
+        item.resolved_at = datetime.utcnow()
+    else:
+        item.resolved_at = None
+
+    db.commit()
+    db.refresh(item)
+
+    return {
+        "item_id": item.item_id,
+        "public_id": item.public_id,
+        "status": item.status,
+        "resolved_at": item.resolved_at.isoformat() if item.resolved_at else None,
+        "message": "ステータスを更新しました",
+    }
+
+
+@app.delete("/api/v1/items/{item_identifier}")
+def delete_item(
+    item_identifier: str,
+    user_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+):
+    item = find_item_by_identifier(db, item_identifier)
+    if not item:
+        raise HTTPException(status_code=404, detail="アイテムが見つかりません")
+
+    if user_id is not None and item.user_id != user_id:
+        raise HTTPException(status_code=403, detail="自分が登録したアイテムのみ削除できます")
+
+    deleted_public_id = item.public_id
+    permanently_delete_item(db, item)
+    db.commit()
+
+    return {
+        "public_id": deleted_public_id,
+        "publicId": deleted_public_id,
+        "message": "アイテムを削除しました",
+    }
+
+
+# -----------------------------
+# 返却手続き申請 ＆ チャット連携API（本番DB永続化）
+# -----------------------------
+@app.post("/api/v1/items/{item_identifier}/return-requests")
+def create_return_request(
+    item_identifier: str,
+    payload: ReturnRequestCreate,
+    db: Session = Depends(get_db),
+):
+    item = find_item_by_identifier(db, item_identifier)
+    if not item:
+        raise HTTPException(status_code=404, detail="アイテムが見つかりません")
+
+    if item.user_id == payload.requester_user_id:
+        raise HTTPException(status_code=400, detail="自分の投稿には返却申請できません")
+
+    existing = (
+        db.query(models.ReturnRequest)
+        .filter(
+            models.ReturnRequest.item_id == item.item_id,
+            models.ReturnRequest.requester_user_id == payload.requester_user_id,
+        )
+        .first()
+    )
+    if existing:
+        return {
+            "request_id": existing.request_id,
+            "public_id": item.public_id,
+            "contact_method": existing.contact_method,
+            "preferred_datetime": existing.preferred_datetime,
+            "preferred_location": existing.preferred_location,
+            "proof_message": existing.proof_message,
+            "status": existing.status,
+            "message": "すでに返却手続きを申請済みです",
+        }
+
+    new_req = models.ReturnRequest(
+        item_id=item.item_id,
+        requester_user_id=payload.requester_user_id,
+        owner_user_id=item.user_id,
+        contact_method=payload.contact_method,
+        preferred_datetime=payload.preferred_datetime,
+        preferred_location=payload.preferred_location,
+        proof_message=payload.message,
+        status="PENDING",
+    )
+    db.add(new_req)
+    db.commit()
+    db.refresh(new_req)
+
+    return {
+        "request_id": new_req.request_id,
+        "public_id": item.public_id,
+        "contact_method": new_req.contact_method,
+        "preferred_datetime": new_req.preferred_datetime,
+        "preferred_location": new_req.preferred_location,
+        "proof_message": new_req.proof_message,
+        "status": new_req.status,
+        "message": "返却手続きの申請を受け付けました",
+    }
+
+
+@app.get("/api/v1/items/{item_identifier}/return-requests")
+def get_item_return_requests(
+    item_identifier: str,
+    user_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+):
+    item = find_item_by_identifier(db, item_identifier)
+    if not item:
+        raise HTTPException(status_code=404, detail="アイテムが見つかりません")
+
+    query = db.query(models.ReturnRequest).filter(models.ReturnRequest.item_id == item.item_id)
+    if user_id is not None and item.user_id != user_id:
+        query = query.filter(models.ReturnRequest.requester_user_id == user_id)
+
+    reqs = query.order_by(models.ReturnRequest.created_at.desc()).all()
+    results = []
+    for r in reqs:
+        req_user = db.query(models.User).filter(models.User.user_id == r.requester_user_id).first()
+        owner_user = db.query(models.User).filter(models.User.user_id == r.owner_user_id).first()
+        results.append({
+            "request_id": r.request_id,
+            "item_id": r.item_id,
+            "public_id": item.public_id,
+            "requester_user_id": r.requester_user_id,
+            "requester_name": req_user.name if req_user else "申請ユーザー",
+            "owner_user_id": r.owner_user_id,
+            "owner_name": owner_user.name if owner_user else "登録ユーザー",
+            "contact_method": r.contact_method,
+            "preferred_datetime": r.preferred_datetime,
+            "preferred_location": r.preferred_location,
+            "proof_message": r.proof_message,
+            "status": r.status,
+            "created_at": r.created_at.isoformat(),
+        })
+    return results
+
+
+@app.patch("/api/v1/return-requests/{request_id}/status")
+def update_return_request_status(
+    request_id: int,
+    payload: ReturnRequestStatusUpdate,
+    db: Session = Depends(get_db),
+):
+    req = db.query(models.ReturnRequest).filter(models.ReturnRequest.request_id == request_id).first()
+    if not req:
+        raise HTTPException(status_code=404, detail="返却申請が見つかりません")
+
+    if req.owner_user_id != payload.user_id and req.requester_user_id != payload.user_id:
+        raise HTTPException(status_code=403, detail="操作権限がありません")
+
+    req.status = payload.status
+    if payload.status == "COMPLETED":
+        item = db.query(models.Item).filter(models.Item.item_id == req.item_id).first()
+        if item:
+            item.status = "RESOLVED"
+            item.resolved_at = datetime.utcnow()
+
+    db.commit()
+    db.refresh(req)
+
+    return {
+        "request_id": req.request_id,
+        "status": req.status,
+        "message": "申請ステータスを更新しました",
+    }
+
+
+@app.get("/api/v1/return-requests/{request_id}/messages")
+def get_return_messages(request_id: int, db: Session = Depends(get_db)):
+    req = db.query(models.ReturnRequest).filter(models.ReturnRequest.request_id == request_id).first()
+    if not req:
+        raise HTTPException(status_code=404, detail="返却申請が見つかりません")
+
+    msgs = (
+        db.query(models.ReturnMessage)
+        .filter(models.ReturnMessage.request_id == request_id)
+        .order_by(models.ReturnMessage.created_at.asc())
+        .all()
+    )
+    results = []
+    for m in msgs:
+        sender = db.query(models.User).filter(models.User.user_id == m.sender_user_id).first()
+        results.append({
+            "message_id": m.message_id,
+            "request_id": m.request_id,
+            "sender_user_id": m.sender_user_id,
+            "sender_name": sender.name if sender else "ユーザー",
+            "message_text": m.message_text,
+            "created_at": m.created_at.isoformat(),
+        })
+    return results
+
+
+@app.post("/api/v1/return-requests/{request_id}/messages")
+def create_return_message(
+    request_id: int,
+    payload: ReturnMessageCreate,
+    db: Session = Depends(get_db),
+):
+    req = db.query(models.ReturnRequest).filter(models.ReturnRequest.request_id == request_id).first()
+    if not req:
+        raise HTTPException(status_code=404, detail="返却申請が見つかりません")
+
+    if req.owner_user_id != payload.sender_user_id and req.requester_user_id != payload.sender_user_id:
+        raise HTTPException(status_code=403, detail="メッセージの送信権限がありません")
+
+    new_msg = models.ReturnMessage(
+        request_id=request_id,
+        sender_user_id=payload.sender_user_id,
+        message_text=payload.message_text,
+    )
+    db.add(new_msg)
+    db.commit()
+    db.refresh(new_msg)
+
+    sender = db.query(models.User).filter(models.User.user_id == payload.sender_user_id).first()
+    return {
+        "message_id": new_msg.message_id,
+        "request_id": new_msg.request_id,
+        "sender_user_id": new_msg.sender_user_id,
+        "sender_name": sender.name if sender else "ユーザー",
+        "message_text": new_msg.message_text,
+        "created_at": new_msg.created_at.isoformat(),
     }
