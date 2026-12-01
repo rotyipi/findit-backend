@@ -1,5 +1,5 @@
 const API_HOST = window.location.hostname || "127.0.0.1";
-const API_BASE_URL = `http://${API_HOST}:8000`;
+const API_BASE_URL = `https://findit-api-kuar.onrender.com`;
 
 // トラブルになりやすい貴重品カテゴリ
 const VALUABLE_CATEGORIES = ["財布", "スマートフォン", "鍵", "カード・身分証"];

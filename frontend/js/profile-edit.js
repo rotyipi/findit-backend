@@ -1,6 +1,6 @@
 document.addEventListener("DOMContentLoaded", () => {
   const API_HOST = window.location.hostname || "127.0.0.1";
-  const API_BASE = `http://${API_HOST}:8000/api/v1/auth`;
+  const API_BASE = `https://findit-api-kuar.onrender.com`;
 
   // 1. ログイン状態の確認
   const rawAuth = localStorage.getItem("findit_auth_user");

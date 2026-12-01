@@ -1,5 +1,5 @@
 const API_HOST = window.location.hostname || "127.0.0.1";
-const API_BASE_URL = `http://${API_HOST}:8000`;
+const API_BASE_URL = `https://findit-api-kuar.onrender.com`;
 
 function getCurrentUserId() {
   try {

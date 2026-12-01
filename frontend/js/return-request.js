@@ -1,6 +1,6 @@
 (() => {
   const RETURN_API_HOST = window.location.hostname || "127.0.0.1";
-  const RETURN_API_BASE = `http://${RETURN_API_HOST}:8000`;
+  const RETURN_API_BASE = `https://findit-api-kuar.onrender.com`;
   const VALUABLE_CATEGORIES = ["財布", "スマートフォン", "鍵", "カード・身分証"];
 
   const params = new URLSearchParams(window.location.search);

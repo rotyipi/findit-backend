@@ -1,6 +1,6 @@
 (() => {
   const MY_ITEMS_API_HOST = window.location.hostname || "127.0.0.1";
-  const MY_ITEMS_API_BASE = `http://${MY_ITEMS_API_HOST}:8000`;
+  const MY_ITEMS_API_BASE = `https://findit-api-kuar.onrender.com`;
 
   let allMyItems = [];
   let currentTab = "LOST";
