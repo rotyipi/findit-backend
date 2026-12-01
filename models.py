@@ -46,6 +46,8 @@ class Item(Base):
     event_datetime = Column(DateTime, nullable=False)
     location = Column(String(100), nullable=False)
     police_station = Column(String(100), nullable=True)  # 届け出た交番・警察署
+    latitude = Column(Numeric(9, 6), nullable=True)
+    longitude = Column(Numeric(9, 6), nullable=True)
     image_path = Column(String(255), nullable=True)
     status = Column(String(15), default="ACTIVE", nullable=False)
     resolved_at = Column(DateTime, nullable=True)  # 受け取り完了（解決済み）になった日時

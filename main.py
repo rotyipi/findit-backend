@@ -9,13 +9,20 @@ from typing import Optional
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel
 from sqlalchemy import text, inspect
 from sqlalchemy.orm import Session
 
 import models
+import schemas
+import auth
 import ai
 from database import engine, get_db, SessionLocal
+from email_utils import send_otp_email
+
+# 公開URL（クラウドデプロイ時は環境変数 BASE_URL に Render の URL を設定）
+BASE_URL = os.getenv("BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 
 # 受け取り完了（RESOLVED）から自動削除するまでの時間（分）
 # ※テスト用は 10分（本番で24時間後にしたい場合は 60 * 24 に変更）
@@ -33,6 +40,10 @@ with engine.begin() as conn:
             conn.execute(text("ALTER TABLE items ADD COLUMN police_station VARCHAR(100) NULL AFTER location"))
         if "resolved_at" not in columns:
             conn.execute(text("ALTER TABLE items ADD COLUMN resolved_at DATETIME NULL AFTER status"))
+        if "latitude" not in columns:
+            conn.execute(text("ALTER TABLE items ADD COLUMN latitude DOUBLE NULL AFTER location"))
+        if "longitude" not in columns:
+            conn.execute(text("ALTER TABLE items ADD COLUMN longitude DOUBLE NULL AFTER latitude"))
 
 
 def permanently_delete_item(db: Session, item: models.Item):
@@ -88,7 +99,6 @@ async def cleanup_expired_resolved_items():
         except Exception as e:
             print(f"[AUTO-DELETE ERROR] {e}")
 
-        # 30秒ごとに期限切れチェック
         await asyncio.sleep(30)
 
 
@@ -100,6 +110,33 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="FIND IT API", lifespan=lifespan)
+
+# JWT認証の設定
+security = HTTPBearer(auto_error=False)
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db)
+):
+    if credentials is None:
+        raise HTTPException(status_code=401, detail="ログインが必要です")
+
+    token = credentials.credentials
+    payload = auth.verify_access_token(token)
+    if not payload:
+        raise HTTPException(status_code=401, detail="認証情報が無効または期限切れです")
+
+    user_id = payload.get("sub")
+    if not isinstance(user_id, str) or not user_id.isdigit():
+        raise HTTPException(status_code=401, detail="認証情報が正しくありません")
+
+    user = db.query(models.User).filter(models.User.user_id == int(user_id)).first()
+    if not user:
+        raise HTTPException(status_code=401, detail="ユーザーが見つかりません")
+
+    return user
+
 
 # CORS設定
 app.add_middleware(
@@ -289,12 +326,98 @@ def login_user(user: UserLogin, db: Session = Depends(get_db)):
     }
 
 
+@app.post("/api/v1/auth/verify-otp")
+def verify_otp(verify_in: schemas.OtpVerifyRequest, db: Session = Depends(get_db)):
+    otp = db.query(models.Otp).filter(
+        models.Otp.user_id == verify_in.userId,
+        models.Otp.otp_code == verify_in.otpCode,
+        models.Otp.is_used == False,
+        models.Otp.expires_at > datetime.utcnow()
+    ).first()
+
+    if not otp:
+        raise HTTPException(400, "ERR-4011: 認証コードが無効または期限切れです")
+
+    otp.is_used = True
+    db.commit()
+
+    user = db.query(models.User).filter(models.User.user_id == verify_in.userId).first()
+    token = auth.create_access_token({"sub": str(user.user_id), "email": user.email})
+    return {
+        "status": "SUCCESS",
+        "accessToken": token,
+        "tokenType": "bearer",
+        "user": {"id": user.user_id, "name": user.name}
+    }
+
+
+@app.put("/api/v1/auth/users/{user_id}")
+def update_user(user_id: int, user_in: schemas.UserUpdateRequest, db: Session = Depends(get_db)):
+    user = db.query(models.User).filter(models.User.user_id == user_id).first()
+    if not user:
+        raise HTTPException(404, "ERR-4040: ユーザーが見つかりません")
+
+    if user_in.name is not None:
+        trimmed_name = user_in.name.strip()
+        if not trimmed_name:
+            raise HTTPException(400, "表示名を入力してください")
+        user.name = trimmed_name
+
+    if user_in.email is not None and user_in.email != user.email:
+        existing = db.query(models.User).filter(
+            models.User.email == user_in.email,
+            models.User.user_id != user_id
+        ).first()
+        if existing:
+            raise HTTPException(400, "ERR-4001: このメールアドレスは既に使用されています")
+        user.email = user_in.email
+
+    if user_in.password is not None and user_in.password != "":
+        if len(user_in.password) < 6:
+            raise HTTPException(400, "パスワードは6文字以上で入力してください")
+        user.password_hash = auth.hash_password(user_in.password)
+
+    db.commit()
+    db.refresh(user)
+
+    return {
+        "status": "SUCCESS",
+        "message": "アカウント情報を更新しました",
+        "user": {
+            "id": user.user_id,
+            "name": user.name,
+            "email": user.email
+        }
+    }
+
+
+@app.delete("/api/v1/auth/withdraw/{user_id}")
+def withdraw_user(
+    user_id: int,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    if user_id != current_user.user_id:
+        raise HTTPException(status_code=403, detail="他のユーザーのアカウントは削除できません")
+
+    user = current_user
+    db.query(models.Otp).filter(models.Otp.user_id == user_id).delete()
+
+    user_items = db.query(models.Item).filter(models.Item.user_id == user_id).all()
+    for item in user_items:
+        permanently_delete_item(db, item)
+
+    db.delete(user)
+    db.commit()
+    return {"status": "SUCCESS", "message": "退会処理が完了しました"}
+
+
 # -----------------------------
 # アイテム登録 ＆ AIマッチング実行
 # -----------------------------
 @app.post("/api/v1/items")
 async def create_item(
-    user_id: int = Form(...),
+    user_id: Optional[int] = Form(None),
     item_type: str = Form(...),
     name: str = Form(...),
     category: str = Form(...),
@@ -302,10 +425,15 @@ async def create_item(
     description: Optional[str] = Form(None),
     event_datetime: str = Form(...),
     location: str = Form(...),
+    latitude: Optional[str] = Form(None),
+    longitude: Optional[str] = Form(None),
     police_station: Optional[str] = Form(None),
     image: Optional[UploadFile] = File(None),
     db: Session = Depends(get_db),
 ):
+    if user_id is None:
+        raise HTTPException(status_code=400, detail="ユーザーIDが必要です")
+
     today_str = datetime.now().strftime("%Y%m%d")
     prefix = f"{item_type}-{today_str}-"
     count = db.query(models.Item).filter(models.Item.public_id.like(f"{prefix}%")).count()
@@ -329,6 +457,8 @@ async def create_item(
             embedding_json = ai.extract_hsv_features(image_bytes)
 
     clean_police = police_station.strip() if police_station and police_station.strip() else None
+    lat_val = float(latitude) if latitude not in (None, "") else None
+    lng_val = float(longitude) if longitude not in (None, "") else None
 
     new_item = models.Item(
         public_id=public_id,
@@ -340,6 +470,8 @@ async def create_item(
         description=description,
         event_datetime=parsed_dt,
         location=location,
+        latitude=lat_val,
+        longitude=lng_val,
         police_station=clean_police,
         image_path=image_path,
         status="ACTIVE",
@@ -458,10 +590,12 @@ def search_items(
             "description": item.description,
             "event_datetime": item.event_datetime.isoformat(),
             "location": item.location,
+            "latitude": float(item.latitude) if getattr(item, "latitude", None) is not None else None,
+            "longitude": float(item.longitude) if getattr(item, "longitude", None) is not None else None,
             "police_station": item.police_station,
             "status": item.status,
             "resolved_at": item.resolved_at.isoformat() if item.resolved_at else None,
-            "image_url": f"http://127.0.0.1:8000/{item.image_path}" if item.image_path else None,
+            "image_url": f"{BASE_URL}/{item.image_path}" if item.image_path else None,
         })
 
     return {"total": len(results), "items": results}
@@ -505,6 +639,7 @@ def get_item_matches(item_identifier: str, db: Session = Depends(get_db)):
 
         candidates.append({
             "item_id": cand.item_id,
+            "itemId": cand.item_id,
             "public_id": cand.public_id,
             "publicId": cand.public_id,
             "item_type": cand.item_type,
@@ -515,12 +650,16 @@ def get_item_matches(item_identifier: str, db: Session = Depends(get_db)):
             "event_datetime": cand.event_datetime.isoformat(),
             "eventDatetime": cand.event_datetime.isoformat(),
             "location": cand.location,
+            "latitude": float(cand.latitude) if getattr(cand, "latitude", None) is not None else None,
+            "longitude": float(cand.longitude) if getattr(cand, "longitude", None) is not None else None,
             "police_station": cand.police_station,
-            "image_url": f"http://127.0.0.1:8000/{cand.image_path}" if cand.image_path else None,
-            "imageUrl": f"http://127.0.0.1:8000/{cand.image_path}" if cand.image_path else None,
+            "status": cand.status,
+            "image_url": f"{BASE_URL}/{cand.image_path}" if cand.image_path else None,
+            "imageUrl": f"{BASE_URL}/{cand.image_path}" if cand.image_path else None,
             "total_score": round(m.total_score * 100),
-            "totalScore": m.total_score,
+            "totalScore": float(m.total_score),
             "image_similarity": round(m.image_similarity * 100),
+            "imageSimilarity": float(m.image_similarity or 0),
             "reasons": reasons_list,
             "matchReasons": reasons_list,
         })
@@ -536,7 +675,7 @@ def get_item_matches(item_identifier: str, db: Session = Depends(get_db)):
             "event_datetime": target.event_datetime.isoformat(),
             "location": target.location,
             "police_station": target.police_station,
-            "image_url": f"http://127.0.0.1:8000/{target.image_path}" if target.image_path else None,
+            "image_url": f"{BASE_URL}/{target.image_path}" if target.image_path else None,
         },
         "matches": candidates,
     }
@@ -563,11 +702,13 @@ def get_item_detail(item_identifier: str, db: Session = Depends(get_db)):
         "description": item.description,
         "event_datetime": item.event_datetime.isoformat(),
         "location": item.location,
+        "latitude": float(item.latitude) if getattr(item, "latitude", None) is not None else None,
+        "longitude": float(item.longitude) if getattr(item, "longitude", None) is not None else None,
         "police_station": item.police_station,
         "status": item.status,
         "resolved_at": item.resolved_at.isoformat() if item.resolved_at else None,
         "auto_delete_minutes": AUTO_DELETE_AFTER_MINUTES,
-        "image_url": f"http://127.0.0.1:8000/{item.image_path}" if item.image_path else None,
+        "image_url": f"{BASE_URL}/{item.image_path}" if item.image_path else None,
     }
 
 
@@ -747,15 +888,20 @@ def update_return_request_status(
 
     db.commit()
     db.refresh(req)
+
     return {
         "request_id": req.request_id,
         "status": req.status,
-        "auto_delete_minutes": AUTO_DELETE_AFTER_MINUTES if payload.status == "COMPLETED" else None,
+        "message": "申請ステータスを更新しました",
     }
 
 
 @app.get("/api/v1/return-requests/{request_id}/messages")
 def get_return_messages(request_id: int, db: Session = Depends(get_db)):
+    req = db.query(models.ReturnRequest).filter(models.ReturnRequest.request_id == request_id).first()
+    if not req:
+        raise HTTPException(status_code=404, detail="返却申請が見つかりません")
+
     msgs = (
         db.query(models.ReturnMessage)
         .filter(models.ReturnMessage.request_id == request_id)
@@ -777,88 +923,33 @@ def get_return_messages(request_id: int, db: Session = Depends(get_db)):
 
 
 @app.post("/api/v1/return-requests/{request_id}/messages")
-def send_return_message(
+def create_return_message(
     request_id: int,
     payload: ReturnMessageCreate,
     db: Session = Depends(get_db),
 ):
     req = db.query(models.ReturnRequest).filter(models.ReturnRequest.request_id == request_id).first()
     if not req:
-        raise HTTPException(status_code=404, detail="対象の返却申請が見つかりません")
+        raise HTTPException(status_code=404, detail="返却申請が見つかりません")
 
-    msg = models.ReturnMessage(
+    if req.owner_user_id != payload.sender_user_id and req.requester_user_id != payload.sender_user_id:
+        raise HTTPException(status_code=403, detail="メッセージの送信権限がありません")
+
+    new_msg = models.ReturnMessage(
         request_id=request_id,
         sender_user_id=payload.sender_user_id,
         message_text=payload.message_text,
     )
-    db.add(msg)
+    db.add(new_msg)
     db.commit()
-    db.refresh(msg)
+    db.refresh(new_msg)
 
     sender = db.query(models.User).filter(models.User.user_id == payload.sender_user_id).first()
     return {
-        "message_id": msg.message_id,
-        "request_id": msg.request_id,
-        "sender_user_id": msg.sender_user_id,
+        "message_id": new_msg.message_id,
+        "request_id": new_msg.request_id,
+        "sender_user_id": new_msg.sender_user_id,
         "sender_name": sender.name if sender else "ユーザー",
-        "message_text": msg.message_text,
-        "created_at": msg.created_at.isoformat(),
+        "message_text": new_msg.message_text,
+        "created_at": new_msg.created_at.isoformat(),
     }
-
-
-# -----------------------------
-# ユーザー別登録アイテム ＆ 返却手続き一覧取得
-# -----------------------------
-@app.get("/api/v1/users/{user_id}/items")
-def get_user_items(user_id: int, db: Session = Depends(get_db)):
-    items = (
-        db.query(models.Item)
-        .filter(models.Item.user_id == user_id)
-        .order_by(models.Item.created_at.desc())
-        .all()
-    )
-    results = []
-    for item in items:
-        results.append({
-            "item_id": item.item_id,
-            "public_id": item.public_id,
-            "item_type": item.item_type,
-            "name": item.name,
-            "category": item.category,
-            "color": item.color,
-            "location": item.location,
-            "police_station": item.police_station,
-            "event_datetime": item.event_datetime.isoformat(),
-            "status": item.status,
-            "resolved_at": item.resolved_at.isoformat() if item.resolved_at else None,
-            "image_url": f"http://127.0.0.1:8000/{item.image_path}" if item.image_path else None,
-        })
-    return results
-
-
-@app.get("/api/v1/users/{user_id}/return-requests")
-def get_user_return_requests(user_id: int, db: Session = Depends(get_db)):
-    reqs = (
-        db.query(models.ReturnRequest)
-        .filter(
-            (models.ReturnRequest.requester_user_id == user_id)
-            | (models.ReturnRequest.owner_user_id == user_id)
-        )
-        .order_by(models.ReturnRequest.created_at.desc())
-        .all()
-    )
-    results = []
-    for r in reqs:
-        item = db.query(models.Item).filter(models.Item.item_id == r.item_id).first()
-        req_user = db.query(models.User).filter(models.User.user_id == r.requester_user_id).first()
-        results.append({
-            "request_id": r.request_id,
-            "public_id": item.public_id if item else "",
-            "item_name": item.name if item else "削除済みアイテム",
-            "role": "OWNER" if r.owner_user_id == user_id else "REQUESTER",
-            "partner_name": req_user.name if r.owner_user_id == user_id and req_user else "登録者",
-            "contact_method": r.contact_method,
-            "status": r.status,
-            "created_at": r.created_at.isoformat(),
-        })
-    return results

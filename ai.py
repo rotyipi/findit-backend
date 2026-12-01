@@ -33,6 +33,8 @@ class MatchEvaluation(BaseModel):
     reasons: List[str] = Field(
         description="一致または類似していると判断した具体的な理由の日本語リスト（最大4項目）"
     )
+import json
+import math
 
 
 def extract_hsv_features(image_bytes: bytes) -> str:
@@ -133,6 +135,21 @@ def _calculate_match_fallback(lost, found, lost_feat=None, found_feat=None):
         lost_feat and found_feat and
         lost_feat.embedding_json and found_feat.embedding_json
     )
+def calc_distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """2点の緯度・経度から直線距離（メートル）を計算する（ハバーサイン公式）"""
+    R = 6371000  # 地球の半径（m）
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlambda = math.radians(lon2 - lon1)
+
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+    return 2 * R * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def calculate_match(lost, found, lost_feat=None, found_feat=None):
+    im_score = 0.0
+    has_img = lost_feat and found_feat and lost_feat.embedding_json and found_feat.embedding_json
+
     if has_img:
         v1 = np.array(json.loads(lost_feat.embedding_json))
         v2 = np.array(json.loads(found_feat.embedding_json))
@@ -159,6 +176,38 @@ def _calculate_match_fallback(lost, found, lost_feat=None, found_feat=None):
     lost_loc = _normalize_text(getattr(lost, "location", ""))
     found_loc = _normalize_text(getattr(found, "location", ""))
     loc_score = 1.0 if (lost_loc and found_loc and (lost_loc in found_loc or found_loc in lost_loc)) else 0.0
+    color_score = 1.0 if (lost.color and found.color and lost.color == found.color) else (0.5 if lost.color and found.color else 0.0)
+
+    diff_hours = (found.event_datetime - lost.event_datetime).total_seconds() / 3600.0
+    date_score = 0.0
+    if diff_hours >= 0:
+        if diff_hours <= 24:
+            date_score = 1.0
+        elif diff_hours <= 72:
+            date_score = 0.7
+        elif diff_hours <= 168:
+            date_score = 0.3
+
+    # 場所スコア（両方に緯度・経度がある場合は距離で判定、なければ文字列一致）
+    loc_score = 0.0
+    dist_m = None
+    has_coords = (
+        lost.latitude is not None and lost.longitude is not None and
+        found.latitude is not None and found.longitude is not None
+    )
+
+    if has_coords:
+        dist_m = calc_distance_m(
+            float(lost.latitude), float(lost.longitude),
+            float(found.latitude), float(found.longitude)
+        )
+        if dist_m <= 200:
+            loc_score = 1.0
+        elif dist_m <= 500:
+            loc_score = 0.5
+    else:
+        if lost.location in found.location or found.location in lost.location:
+            loc_score = 1.0
 
     lost_full = _normalize_text(f"{lost.name} {lost.description or ''}")
     found_full = _normalize_text(f"{found.name} {found.description or ''}")
@@ -184,6 +233,17 @@ def _calculate_match_fallback(lost, found, lost_feat=None, found_feat=None):
 
     return total, im_score, json.dumps(reasons, ensure_ascii=False)
 
+    if color_score >= 0.5:
+        reasons.append("色が一致または類似しています")
+    if date_score >= 0.7:
+        reasons.append("発生日時が近接しています")
+    if dist_m is not None:
+        if dist_m <= 200:
+            reasons.append(f"場所が半径200m以内です（約{int(dist_m)}m）")
+        elif dist_m <= 500:
+            reasons.append(f"場所が近接しています（約{int(dist_m)}m）")
+    elif loc_score >= 0.5:
+        reasons.append("場所エリアが一致しています")
 
 def calculate_match(lost, found, lost_feat=None, found_feat=None):
     """Gemini API が有効なら gemini-3.5-flash-lite で判定し、失敗時はフォールバックで計算"""

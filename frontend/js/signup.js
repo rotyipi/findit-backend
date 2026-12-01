@@ -1,6 +1,5 @@
 ﻿document.addEventListener("DOMContentLoaded", () => {
-  const API_HOST = window.location.hostname || "127.0.0.1";
-  const API_BASE = `http://${API_HOST}:8000/api/v1/auth`;
+  const API_BASE = "http://127.0.0.1:8000/api/v1/auth";
 
   const registerForm = document.getElementById("registerForm");
   const otpForm = document.getElementById("otpForm");
@@ -108,6 +107,12 @@
         throw new Error(data.detail || "認証コードの確認に失敗しました");
       }
 
+      // アクセストークンが取得できているか確認
+      if (!data.accessToken) {
+      throw new Error("アクセストークンを取得できませんでした");
+      }
+
+      // 認証情報を保存（login.js と共通の形式）
       const authPayload = {
         accessToken: data.accessToken,
         tokenType: data.tokenType || "bearer",
