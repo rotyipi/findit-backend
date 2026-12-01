@@ -1,5 +1,4 @@
-const API_BASE = "https://findit-api-kuar.onrender.com";
-
+const API_BASE = "https://findit-api-kuar.onrender.com/api/v1";
 // ログイン情報を取得
 function getAuthData() {
   try {

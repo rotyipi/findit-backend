@@ -1,5 +1,5 @@
 document.addEventListener("DOMContentLoaded", () => {
-  const API_BASE = "https://findit-api-kuar.onrender.com";
+  const API_BASE = "https://findit-api-kuar.onrender.com/api/v1";
 
   const loginForm = document.getElementById("loginForm");
   const otpForm = document.getElementById("otpForm");
@@ -39,7 +39,7 @@ document.addEventListener("DOMContentLoaded", () => {
     loginBtn.textContent = "認証メール送信中...";
 
     try {
-      const res = await fetch(`${API_BASE}/login`, {
+      const res = await fetch(`${API_BASE}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
@@ -85,7 +85,7 @@ document.addEventListener("DOMContentLoaded", () => {
     verifyBtn.textContent = "認証確認中...";
 
     try {
-      const res = await fetch(`${API_BASE}/verify-otp`, {
+      const res = await fetch(`${API_BASE}/auth/verify-otp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

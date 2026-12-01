@@ -1,6 +1,6 @@
 document.addEventListener("DOMContentLoaded", () => {
   const API_HOST = window.location.hostname || "127.0.0.1";
-  const API_BASE = `https://findit-api-kuar.onrender.com`;
+  const API_BASE = "https://findit-api-kuar.onrender.com/api/v1";
 
   // 1. ログイン状態の確認
   const rawAuth = localStorage.getItem("findit_auth_user");
@@ -68,7 +68,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
       try {
         const token = authData.accessToken;
-        const res = await fetch(`${API_BASE}/users/${encodeURIComponent(userId)}`, {
+        const res = await fetch(`${API_BASE}/auth/users/${encodeURIComponent(userId)}`, {
           method: "PUT",
           headers: {
             "Content-Type": "application/json",

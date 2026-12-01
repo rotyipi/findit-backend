@@ -1,5 +1,5 @@
 ﻿document.addEventListener("DOMContentLoaded", () => {
-  const API_BASE = "https://findit-api-kuar.onrender.com";
+  const API_BASE = "https://findit-api-kuar.onrender.com/api/v1";
 
   const registerForm = document.getElementById("registerForm");
   const otpForm = document.getElementById("otpForm");

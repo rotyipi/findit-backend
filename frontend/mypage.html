@@ -97,7 +97,7 @@
 
       const host = window.location.hostname || "127.0.0.1";
       try {
-        const res = await fetch(`https://findit-api-kuar.onrender.com`);
+        const res = await fetch(`https://findit-api-kuar.onrender.com/api/v1/users/${userId}/return-requests`);
         if (!res.ok) throw new Error();
         const items = await res.json();
 
