@@ -21,3 +21,4 @@ uploads/*
 
 # VSCode設定
 .vscode/
+.vercel
