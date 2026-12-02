@@ -1,4 +1,5 @@
 import os
+import random
 import uuid
 import json
 import asyncio
@@ -287,6 +288,33 @@ def find_item_by_identifier(db: Session, identifier: str):
 # -----------------------------
 # 認証エンドポイント
 # -----------------------------
+def _issue_and_send_otp(db: Session, user: models.User, purpose: str) -> None:
+    db.query(models.Otp).filter(
+        models.Otp.user_id == user.user_id,
+        models.Otp.is_used == False,
+    ).update({"is_used": True})
+
+    otp_code = f"{random.randint(0, 999999):06d}"
+    new_otp = models.Otp(
+        user_id=user.user_id,
+        otp_code=otp_code,
+        expires_at=datetime.utcnow() + timedelta(minutes=10),
+        is_used=False,
+    )
+    db.add(new_otp)
+    db.commit()
+
+    try:
+        send_otp_email(
+            to_email=user.email,
+            username=user.name,
+            otp_code=otp_code,
+            purpose=purpose,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"認証メールの送信に失敗しました: {str(e)}")
+
+
 @app.post("/api/v1/auth/register")
 def register_user(user: UserRegister, db: Session = Depends(get_db)):
     existing = db.query(models.User).filter(models.User.email == user.email).first()
@@ -302,27 +330,39 @@ def register_user(user: UserRegister, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(new_user)
 
+    _issue_and_send_otp(db, new_user, purpose="新規登録")
+
     return {
-        "user_id": new_user.user_id,
-        "name": new_user.name,
-        "email": new_user.email,
+        "status": "OTP_REQUIRED",
+        "userId": new_user.user_id,
+        "message": "6桁の認証コードをメールで送信しました。",
     }
 
 
 @app.post("/api/v1/auth/login")
 def login_user(user: UserLogin, db: Session = Depends(get_db)):
-    db_user = (
-        db.query(models.User)
-        .filter(models.User.email == user.email, models.User.password_hash == user.password)
-        .first()
-    )
+    db_user = db.query(models.User).filter(models.User.email == user.email).first()
     if not db_user:
         raise HTTPException(status_code=401, detail="メールアドレスまたはパスワードが正しくありません")
 
+    is_valid = False
+    if db_user.password_hash == user.password:
+        is_valid = True
+    else:
+        try:
+            is_valid = auth.verify_password(user.password, db_user.password_hash)
+        except Exception:
+            is_valid = False
+
+    if not is_valid:
+        raise HTTPException(status_code=401, detail="メールアドレスまたはパスワードが正しくありません")
+
+    _issue_and_send_otp(db, db_user, purpose="ログイン")
+
     return {
-        "user_id": db_user.user_id,
-        "name": db_user.name,
-        "email": db_user.email,
+        "status": "OTP_REQUIRED",
+        "userId": db_user.user_id,
+        "message": "6桁の認証コードをメールで送信しました。",
     }
 
 
