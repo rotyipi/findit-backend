@@ -46,7 +46,7 @@
     registerBtn.textContent = "認証メール送信中...";
 
     try {
-      const res = await fetch(`${API_BASE}/register`, {
+      const res = await fetch(`${API_BASE}/auth/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, email, password }),
@@ -93,7 +93,7 @@
     verifyBtn.textContent = "認証確認中...";
 
     try {
-      const res = await fetch(`${API_BASE}/verify-otp`, {
+      const res = await fetch(`${API_BASE}/auth/verify-otp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -109,7 +109,7 @@
 
       // アクセストークンが取得できているか確認
       if (!data.accessToken) {
-      throw new Error("アクセストークンを取得できませんでした");
+        throw new Error("アクセストークンを取得できませんでした");
       }
 
       // 認証情報を保存（login.js と共通の形式）
