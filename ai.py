@@ -1,8 +1,10 @@
 import os
 import json
 import re
+import base64
 import mimetypes
 import unicodedata
+import math
 from difflib import SequenceMatcher
 from typing import List
 
@@ -20,7 +22,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 # 無料枠が広い高速マルチモーダルモデルを使用
-GEMINI_MODEL = "gemini-3.5-flash-lite"
+GEMINI_MODEL = "gemini-2.5-flash"
 
 
 class MatchEvaluation(BaseModel):
@@ -33,8 +35,6 @@ class MatchEvaluation(BaseModel):
     reasons: List[str] = Field(
         description="一致または類似していると判断した具体的な理由の日本語リスト（最大4項目）"
     )
-import json
-import math
 
 
 def extract_hsv_features(image_bytes: bytes) -> str:
@@ -51,19 +51,35 @@ def extract_hsv_features(image_bytes: bytes) -> str:
 
 
 def _load_image_part(image_path: str | None):
-    """保存済み画像ファイルを Gemini API 入力用の Part に変換"""
-    if not image_path or not os.path.exists(image_path):
+    """DB保存されたData URLまたは保存済み画像ファイルを Gemini API 入力用の Part に変換"""
+    if not image_path:
         return None
-    mime_type, _ = mimetypes.guess_type(image_path)
-    if not mime_type:
-        mime_type = "image/jpeg"
-    with open(image_path, "rb") as f:
-        data = f.read()
-    return types.Part.from_bytes(data=data, mime_type=mime_type)
+
+    # Base64 Data URL 形式の場合
+    if image_path.startswith("data:"):
+        try:
+            header, b64_data = image_path.split(",", 1)
+            mime_type = header.split(";")[0].replace("data:", "") or "image/jpeg"
+            data = base64.b64decode(b64_data)
+            return types.Part.from_bytes(data=data, mime_type=mime_type)
+        except Exception as e:
+            print(f"[IMAGE DECODE ERROR] {e}")
+            return None
+
+    # ローカルファイルパスの場合（既存データ互換用）
+    if os.path.exists(image_path):
+        mime_type, _ = mimetypes.guess_type(image_path)
+        if not mime_type:
+            mime_type = "image/jpeg"
+        with open(image_path, "rb") as f:
+            data = f.read()
+        return types.Part.from_bytes(data=data, mime_type=mime_type)
+
+    return None
 
 
 def _calculate_match_with_gemini(lost, found):
-    """gemini-3.5-flash-lite によるマルチモーダル同一物判定"""
+    """gemini-2.5-flash によるマルチモーダル同一物判定"""
     lost_img_part = _load_image_part(getattr(lost, "image_path", None))
     found_img_part = _load_image_part(getattr(found, "image_path", None))
 
@@ -86,7 +102,7 @@ def _calculate_match_with_gemini(lost, found):
 - 特徴・説明: {lost.description or "なし"}
 - 紛失日時: {lost.event_datetime.isoformat()}
 - 紛失場所: {lost.location}
-- 画像の有無: {"あり（添付1枚目）" if lost_img_part else "なし"}
+- 画像の有無: {"あり（添付画像を参照）" if lost_img_part else "なし"}
 
 【拾得物（FOUND）】
 - 名称: {found.name}
@@ -128,13 +144,6 @@ def _normalize_text(text: str) -> str:
     return re.sub(r"[\s\W_]+", "", normalized)
 
 
-def _calculate_match_fallback(lost, found, lost_feat=None, found_feat=None):
-    """Gemini API 未設定またはエラー時のフォールバック判定"""
-    im_score = 0.0
-    has_img = bool(
-        lost_feat and found_feat and
-        lost_feat.embedding_json and found_feat.embedding_json
-    )
 def calc_distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     """2点の緯度・経度から直線距離（メートル）を計算する（ハバーサイン公式）"""
     R = 6371000  # 地球の半径（m）
@@ -146,9 +155,13 @@ def calc_distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float
     return 2 * R * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
-def calculate_match(lost, found, lost_feat=None, found_feat=None):
+def _calculate_match_fallback(lost, found, lost_feat=None, found_feat=None):
+    """Gemini API 未設定またはエラー時のフォールバック判定"""
     im_score = 0.0
-    has_img = lost_feat and found_feat and lost_feat.embedding_json and found_feat.embedding_json
+    has_img = bool(
+        lost_feat and found_feat and
+        lost_feat.embedding_json and found_feat.embedding_json
+    )
 
     if has_img:
         v1 = np.array(json.loads(lost_feat.embedding_json))
@@ -173,21 +186,6 @@ def calculate_match(lost, found, lost_feat=None, found_feat=None):
     elif 72 < diff_hours <= 168:
         date_score = 0.3
 
-    lost_loc = _normalize_text(getattr(lost, "location", ""))
-    found_loc = _normalize_text(getattr(found, "location", ""))
-    loc_score = 1.0 if (lost_loc and found_loc and (lost_loc in found_loc or found_loc in lost_loc)) else 0.0
-    color_score = 1.0 if (lost.color and found.color and lost.color == found.color) else (0.5 if lost.color and found.color else 0.0)
-
-    diff_hours = (found.event_datetime - lost.event_datetime).total_seconds() / 3600.0
-    date_score = 0.0
-    if diff_hours >= 0:
-        if diff_hours <= 24:
-            date_score = 1.0
-        elif diff_hours <= 72:
-            date_score = 0.7
-        elif diff_hours <= 168:
-            date_score = 0.3
-
     # 場所スコア（両方に緯度・経度がある場合は距離で判定、なければ文字列一致）
     loc_score = 0.0
     dist_m = None
@@ -206,7 +204,9 @@ def calculate_match(lost, found, lost_feat=None, found_feat=None):
         elif dist_m <= 500:
             loc_score = 0.5
     else:
-        if lost.location in found.location or found.location in lost.location:
+        lost_loc = _normalize_text(getattr(lost, "location", ""))
+        found_loc = _normalize_text(getattr(found, "location", ""))
+        if lost_loc and found_loc and (lost_loc in found_loc or found_loc in lost_loc):
             loc_score = 1.0
 
     lost_full = _normalize_text(f"{lost.name} {lost.description or ''}")
@@ -228,15 +228,6 @@ def calculate_match(lost, found, lost_feat=None, found_feat=None):
         reasons.append("色が一致しています")
     if date_score >= 0.6:
         reasons.append("発生日時が近接しています")
-    if loc_score >= 0.5:
-        reasons.append("場所エリアが一致しています")
-
-    return total, im_score, json.dumps(reasons, ensure_ascii=False)
-
-    if color_score >= 0.5:
-        reasons.append("色が一致または類似しています")
-    if date_score >= 0.7:
-        reasons.append("発生日時が近接しています")
     if dist_m is not None:
         if dist_m <= 200:
             reasons.append(f"場所が半径200m以内です（約{int(dist_m)}m）")
@@ -245,8 +236,11 @@ def calculate_match(lost, found, lost_feat=None, found_feat=None):
     elif loc_score >= 0.5:
         reasons.append("場所エリアが一致しています")
 
+    return total, im_score, json.dumps(reasons, ensure_ascii=False)
+
+
 def calculate_match(lost, found, lost_feat=None, found_feat=None):
-    """Gemini API が有効なら gemini-3.5-flash-lite で判定し、失敗時はフォールバックで計算"""
+    """Gemini API が有効なら gemini-2.5-flash で判定し、失敗時はフォールバックで計算"""
     if client is not None:
         try:
             return _calculate_match_with_gemini(lost, found)

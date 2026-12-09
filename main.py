@@ -2,11 +2,14 @@ import os
 import random
 import uuid
 import json
+import base64
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from typing import Optional
 
+import cv2
+import numpy as np
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -32,7 +35,7 @@ AUTO_DELETE_AFTER_MINUTES = 60 * 24
 # DBテーブルの自動作成
 models.Base.metadata.create_all(bind=engine)
 
-# 既存の MySQL テーブルに不足カラムが無ければ自動追加
+# 既存の MySQL テーブルに不足カラムが無ければ自動追加 ＆ 画像カラム拡張
 with engine.begin() as conn:
     inspector = inspect(conn)
     if "items" in inspector.get_table_names():
@@ -45,6 +48,105 @@ with engine.begin() as conn:
             conn.execute(text("ALTER TABLE items ADD COLUMN latitude DOUBLE NULL AFTER location"))
         if "longitude" not in columns:
             conn.execute(text("ALTER TABLE items ADD COLUMN longitude DOUBLE NULL AFTER latitude"))
+        try:
+            conn.execute(text("ALTER TABLE items MODIFY COLUMN image_path LONGTEXT NULL"))
+        except Exception as e:
+            print(f"[DB MIGRATION NOTICE] image_path modify: {e}")
+
+
+def format_image_url(image_path: Optional[str]) -> Optional[str]:
+    """DB内の画像データ（Data URL またはファイルパス）をフロントエンド表示用URLに変換"""
+    if not image_path:
+        return None
+    if image_path.startswith("data:") or image_path.startswith("http"):
+        return image_path
+    return f"{BASE_URL}/{image_path}"
+
+
+def encode_image_to_data_url(image_bytes: bytes) -> str:
+    """画像を長辺800pxのJPEGに圧縮し、DB永続保存用のData URL文字列に変換"""
+    np_arr = np.frombuffer(image_bytes, np.uint8)
+    img = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+    if img is not None:
+        h, w = img.shape[:2]
+        max_side = 800
+        if max(h, w) > max_side:
+            scale = max_side / max(h, w)
+            img = cv2.resize(img, (int(w * scale), int(h * scale)))
+        _, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+        b64 = base64.b64encode(buf.tobytes()).decode("utf-8")
+        return f"data:image/jpeg;base64,{b64}"
+    b64 = base64.b64encode(image_bytes).decode("utf-8")
+    return f"data:image/jpeg;base64,{b64}"
+
+
+def run_matching_for_item(db: Session, target_item: models.Item, target_feat: Optional[models.ItemFeature] = None):
+    """対象アイテムと反対種別の ACTIVE アイテムすべてをAI照合してDBに保存"""
+    if target_feat is None:
+        target_feat = (
+            db.query(models.ItemFeature)
+            .filter(models.ItemFeature.item_id == target_item.item_id)
+            .first()
+        )
+
+    opp_type = "FOUND" if target_item.item_type == "LOST" else "LOST"
+    opp_items = (
+        db.query(models.Item)
+        .filter(
+            models.Item.item_type == opp_type,
+            models.Item.status == "ACTIVE",
+            models.Item.user_id != target_item.user_id,
+        )
+        .all()
+    )
+
+    for opp in opp_items:
+        if (
+            opp.category != target_item.category
+            and target_item.category != "その他"
+            and opp.category != "その他"
+        ):
+            continue
+
+        opp_feat = (
+            db.query(models.ItemFeature)
+            .filter(models.ItemFeature.item_id == opp.item_id)
+            .first()
+        )
+        lost = target_item if target_item.item_type == "LOST" else opp
+        found = opp if target_item.item_type == "LOST" else target_item
+        lost_f = target_feat if target_item.item_type == "LOST" else opp_feat
+        found_f = opp_feat if target_item.item_type == "LOST" else target_feat
+
+        existing = (
+            db.query(models.Match)
+            .filter(
+                models.Match.lost_item_id == lost.item_id,
+                models.Match.found_item_id == found.item_id,
+            )
+            .first()
+        )
+
+        score, sim, reasons = ai.calculate_match(lost, found, lost_f, found_f)
+        if score >= 0.2:
+            if existing:
+                existing.image_similarity = sim
+                existing.total_score = score
+                existing.match_reason = reasons
+            else:
+                db.add(
+                    models.Match(
+                        lost_item_id=lost.item_id,
+                        found_item_id=found.item_id,
+                        image_similarity=sim,
+                        total_score=score,
+                        match_reason=reasons,
+                    )
+                )
+        elif existing:
+            db.delete(existing)
+
+    db.commit()
 
 
 def permanently_delete_item(db: Session, item: models.Item):
@@ -65,7 +167,7 @@ def permanently_delete_item(db: Session, item: models.Item):
         ).delete(synchronize_session=False)
         db.delete(r)
 
-    if item.image_path and os.path.exists(item.image_path):
+    if item.image_path and not item.image_path.startswith("data:") and os.path.exists(item.image_path):
         try:
             os.remove(item.image_path)
         except OSError:
@@ -148,7 +250,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# 画像アップロード保存ディレクトリの作成と静的ファイル公開
+# 互換用：ローカルアップロードディレクトリの静的ファイル公開
 UPLOAD_DIR = "uploads"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
@@ -489,11 +591,7 @@ async def create_item(
     if image and image.filename:
         image_bytes = await image.read()
         if image_bytes:
-            safe_name = f"{uuid.uuid4()}_{os.path.basename(image.filename)}"
-            save_path = os.path.join(UPLOAD_DIR, safe_name)
-            with open(save_path, "wb") as f:
-                f.write(image_bytes)
-            image_path = f"{UPLOAD_DIR}/{safe_name}"
+            image_path = encode_image_to_data_url(image_bytes)
             embedding_json = ai.extract_hsv_features(image_bytes)
 
     clean_police = police_station.strip() if police_station and police_station.strip() else None
@@ -528,48 +626,13 @@ async def create_item(
         db.refresh(feat)
 
     # 反対種別の ACTIVE アイテムとAIマッチング
-    opp_type = "FOUND" if item_type == "LOST" else "LOST"
-    opp_items = (
-        db.query(models.Item)
-        .filter(models.Item.item_type == opp_type, models.Item.status == "ACTIVE")
-        .all()
-    )
-
-    for opp in opp_items:
-        if (
-            opp.category != new_item.category
-            and new_item.category != "その他"
-            and opp.category != "その他"
-        ):
-            continue
-
-        opp_feat = (
-            db.query(models.ItemFeature)
-            .filter(models.ItemFeature.item_id == opp.item_id)
-            .first()
-        )
-        lost = new_item if item_type == "LOST" else opp
-        found = opp if item_type == "LOST" else new_item
-        lost_f = feat if item_type == "LOST" else opp_feat
-        found_f = opp_feat if item_type == "LOST" else feat
-
-        score, sim, reasons = ai.calculate_match(lost, found, lost_f, found_f)
-        if score >= 0.2:
-            match_rec = models.Match(
-                lost_item_id=lost.item_id,
-                found_item_id=found.item_id,
-                image_similarity=sim,
-                total_score=score,
-                match_reason=reasons,
-            )
-            db.merge(match_rec)
-
-    db.commit()
+    run_matching_for_item(db, new_item, feat)
 
     return {
         "item_id": new_item.item_id,
         "public_id": new_item.public_id,
         "police_station": new_item.police_station,
+        "image_url": format_image_url(new_item.image_path),
         "message": "登録とAIマッチングが完了しました",
     }
 
@@ -635,15 +698,25 @@ def search_items(
             "police_station": item.police_station,
             "status": item.status,
             "resolved_at": item.resolved_at.isoformat() if item.resolved_at else None,
-            "image_url": f"{BASE_URL}/{item.image_path}" if item.image_path else None,
+            "image_url": format_image_url(item.image_path),
         })
 
     return {"total": len(results), "items": results}
 
 
 # -----------------------------
-# マッチング結果取得
+# マッチング結果取得 ＆ 再照合
 # -----------------------------
+@app.post("/api/v1/items/{item_identifier}/matches/recalculate")
+def recalculate_item_matches(item_identifier: str, db: Session = Depends(get_db)):
+    target = find_item_by_identifier(db, item_identifier)
+    if not target:
+        raise HTTPException(status_code=404, detail="対象のアイテムが見つかりません")
+
+    run_matching_for_item(db, target)
+    return get_item_matches(item_identifier, db)
+
+
 @app.get("/api/v1/items/{item_identifier}/matches")
 def get_item_matches(item_identifier: str, db: Session = Depends(get_db)):
     target = find_item_by_identifier(db, item_identifier)
@@ -665,6 +738,24 @@ def get_item_matches(item_identifier: str, db: Session = Depends(get_db)):
             .all()
         )
 
+    # マッチ履歴が0件の場合、既存データ同士で自動照合を1回実行
+    if not matches:
+        run_matching_for_item(db, target)
+        if target.item_type == "LOST":
+            matches = (
+                db.query(models.Match)
+                .filter(models.Match.lost_item_id == target.item_id)
+                .order_by(models.Match.total_score.desc())
+                .all()
+            )
+        else:
+            matches = (
+                db.query(models.Match)
+                .filter(models.Match.found_item_id == target.item_id)
+                .order_by(models.Match.total_score.desc())
+                .all()
+            )
+
     candidates = []
     for m in matches:
         cand_id = m.found_item_id if target.item_type == "LOST" else m.lost_item_id
@@ -677,6 +768,7 @@ def get_item_matches(item_identifier: str, db: Session = Depends(get_db)):
         except Exception:
             reasons_list = [m.match_reason] if m.match_reason else []
 
+        img_url = format_image_url(cand.image_path)
         candidates.append({
             "item_id": cand.item_id,
             "itemId": cand.item_id,
@@ -694,11 +786,11 @@ def get_item_matches(item_identifier: str, db: Session = Depends(get_db)):
             "longitude": float(cand.longitude) if getattr(cand, "longitude", None) is not None else None,
             "police_station": cand.police_station,
             "status": cand.status,
-            "image_url": f"{BASE_URL}/{cand.image_path}" if cand.image_path else None,
-            "imageUrl": f"{BASE_URL}/{cand.image_path}" if cand.image_path else None,
-            "total_score": round(m.total_score * 100),
+            "image_url": img_url,
+            "imageUrl": img_url,
+            "total_score": round(float(m.total_score) * 100),
             "totalScore": float(m.total_score),
-            "image_similarity": round(m.image_similarity * 100),
+            "image_similarity": round(float(m.image_similarity or 0) * 100),
             "imageSimilarity": float(m.image_similarity or 0),
             "reasons": reasons_list,
             "matchReasons": reasons_list,
@@ -715,7 +807,7 @@ def get_item_matches(item_identifier: str, db: Session = Depends(get_db)):
             "event_datetime": target.event_datetime.isoformat(),
             "location": target.location,
             "police_station": target.police_station,
-            "image_url": f"{BASE_URL}/{target.image_path}" if target.image_path else None,
+            "image_url": format_image_url(target.image_path),
         },
         "matches": candidates,
     }
@@ -748,7 +840,7 @@ def get_item_detail(item_identifier: str, db: Session = Depends(get_db)):
         "status": item.status,
         "resolved_at": item.resolved_at.isoformat() if item.resolved_at else None,
         "auto_delete_minutes": AUTO_DELETE_AFTER_MINUTES,
-        "image_url": f"{BASE_URL}/{item.image_path}" if item.image_path else None,
+        "image_url": format_image_url(item.image_path),
     }
 
 
