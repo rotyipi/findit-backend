@@ -674,6 +674,46 @@ def get_user_items(user_id: int, db: Session = Depends(get_db)):
 
 
 # -----------------------------
+# ユーザー別返却手続き・チャット一覧取得（マイページ用）
+# -----------------------------
+@app.get("/api/v1/users/{user_id}/return-requests")
+def get_user_return_requests(user_id: int, db: Session = Depends(get_db)):
+    """ユーザーの進行中・過去の返却手続き一覧（届いた申請 OWNER / 自分が申請した案件 REQUESTER）を取得"""
+    reqs = (
+        db.query(models.ReturnRequest)
+        .filter(
+            (models.ReturnRequest.owner_user_id == user_id)
+            | (models.ReturnRequest.requester_user_id == user_id)
+        )
+        .order_by(models.ReturnRequest.created_at.desc())
+        .all()
+    )
+
+    results = []
+    for r in reqs:
+        item = db.query(models.Item).filter(models.Item.item_id == r.item_id).first()
+        if not item:
+            continue
+
+        role = "OWNER" if r.owner_user_id == user_id else "REQUESTER"
+        results.append({
+            "request_id": r.request_id,
+            "item_id": r.item_id,
+            "public_id": item.public_id,
+            "item_name": item.name,
+            "role": role,
+            "contact_method": r.contact_method,
+            "preferred_datetime": r.preferred_datetime,
+            "preferred_location": r.preferred_location,
+            "proof_message": r.proof_message,
+            "status": r.status,
+            "created_at": r.created_at.isoformat(),
+        })
+
+    return results
+
+
+# -----------------------------
 # 拾得物（または落し物）の一覧・検索API
 # -----------------------------
 @app.get("/api/v1/items")
