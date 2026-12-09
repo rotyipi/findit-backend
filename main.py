@@ -29,7 +29,6 @@ from email_utils import send_otp_email
 BASE_URL = os.getenv("BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 
 # 受け取り完了（RESOLVED）から自動削除するまでの時間（分）
-# ※テスト用は 10分（本番で24時間後にしたい場合は 60 * 24 に変更）
 AUTO_DELETE_AFTER_MINUTES = 60 * 24
 
 # DBテーブルの自動作成
@@ -78,6 +77,29 @@ def encode_image_to_data_url(image_bytes: bytes) -> str:
         return f"data:image/jpeg;base64,{b64}"
     b64 = base64.b64encode(image_bytes).decode("utf-8")
     return f"data:image/jpeg;base64,{b64}"
+
+
+def serialize_item(item: models.Item) -> dict:
+    """Itemモデルをフロントエンド共通の辞書形式に変換"""
+    return {
+        "item_id": item.item_id,
+        "public_id": item.public_id,
+        "publicId": item.public_id,
+        "user_id": item.user_id,
+        "item_type": item.item_type,
+        "name": item.name,
+        "category": item.category,
+        "color": item.color,
+        "description": item.description,
+        "event_datetime": item.event_datetime.isoformat(),
+        "location": item.location,
+        "latitude": float(item.latitude) if getattr(item, "latitude", None) is not None else None,
+        "longitude": float(item.longitude) if getattr(item, "longitude", None) is not None else None,
+        "police_station": item.police_station,
+        "status": item.status,
+        "resolved_at": item.resolved_at.isoformat() if item.resolved_at else None,
+        "image_url": format_image_url(item.image_path),
+    }
 
 
 def run_matching_for_item(db: Session, target_item: models.Item, target_feat: Optional[models.ItemFeature] = None):
@@ -638,25 +660,46 @@ async def create_item(
 
 
 # -----------------------------
+# ユーザー別登録アイテム一覧取得（マイページ・AIマッチング選択画面用）
+# -----------------------------
+@app.get("/api/v1/users/{user_id}/items")
+def get_user_items(user_id: int, db: Session = Depends(get_db)):
+    items = (
+        db.query(models.Item)
+        .filter(models.Item.user_id == user_id)
+        .order_by(models.Item.event_datetime.desc())
+        .all()
+    )
+    return [serialize_item(item) for item in items]
+
+
+# -----------------------------
 # 拾得物（または落し物）の一覧・検索API
 # -----------------------------
 @app.get("/api/v1/items")
 def search_items(
-    item_type: str = "FOUND",
+    item_type: Optional[str] = "FOUND",
     keyword: Optional[str] = None,
     category: Optional[str] = None,
     location: Optional[str] = None,
     color: Optional[str] = None,
-    status: str = "ACTIVE",
+    status: Optional[str] = "ACTIVE",
+    user_id: Optional[int] = None,
     exclude_user_id: Optional[int] = None,
     db: Session = Depends(get_db),
 ):
-    query = db.query(models.Item).filter(models.Item.item_type == item_type)
+    query = db.query(models.Item)
+
+    if item_type and item_type != "ALL":
+        query = query.filter(models.Item.item_type == item_type)
+
+    if user_id is not None:
+        query = query.filter(models.Item.user_id == user_id)
 
     if exclude_user_id is not None:
         query = query.filter(models.Item.user_id != exclude_user_id)
 
-    if status:
+    if status and status != "ALL":
         query = query.filter(models.Item.status == status)
 
     if category and category != "ALL":
@@ -678,28 +721,7 @@ def search_items(
         )
 
     items = query.order_by(models.Item.event_datetime.desc()).all()
-
-    results = []
-    for item in items:
-        results.append({
-            "item_id": item.item_id,
-            "public_id": item.public_id,
-            "publicId": item.public_id,
-            "user_id": item.user_id,
-            "item_type": item.item_type,
-            "name": item.name,
-            "category": item.category,
-            "color": item.color,
-            "description": item.description,
-            "event_datetime": item.event_datetime.isoformat(),
-            "location": item.location,
-            "latitude": float(item.latitude) if getattr(item, "latitude", None) is not None else None,
-            "longitude": float(item.longitude) if getattr(item, "longitude", None) is not None else None,
-            "police_station": item.police_station,
-            "status": item.status,
-            "resolved_at": item.resolved_at.isoformat() if item.resolved_at else None,
-            "image_url": format_image_url(item.image_path),
-        })
+    results = [serialize_item(item) for item in items]
 
     return {"total": len(results), "items": results}
 
@@ -822,26 +844,9 @@ def get_item_detail(item_identifier: str, db: Session = Depends(get_db)):
     if not item:
         raise HTTPException(status_code=404, detail="アイテムが見つかりません")
 
-    return {
-        "item_id": item.item_id,
-        "public_id": item.public_id,
-        "publicId": item.public_id,
-        "user_id": item.user_id,
-        "item_type": item.item_type,
-        "name": item.name,
-        "category": item.category,
-        "color": item.color,
-        "description": item.description,
-        "event_datetime": item.event_datetime.isoformat(),
-        "location": item.location,
-        "latitude": float(item.latitude) if getattr(item, "latitude", None) is not None else None,
-        "longitude": float(item.longitude) if getattr(item, "longitude", None) is not None else None,
-        "police_station": item.police_station,
-        "status": item.status,
-        "resolved_at": item.resolved_at.isoformat() if item.resolved_at else None,
-        "auto_delete_minutes": AUTO_DELETE_AFTER_MINUTES,
-        "image_url": format_image_url(item.image_path),
-    }
+    data = serialize_item(item)
+    data["auto_delete_minutes"] = AUTO_DELETE_AFTER_MINUTES
+    return data
 
 
 @app.patch("/api/v1/items/{item_identifier}/status")
