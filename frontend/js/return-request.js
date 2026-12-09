@@ -7,6 +7,8 @@
   const publicId =
     params.get("publicId") || params.get("item_id") || params.get("id");
   let activeRequestId = params.get("requestId") ? Number(params.get("requestId")) : null;
+  let chatPollingTimer = null;
+  let lastRenderedMessageCount = -1;
 
   function getAuthData() {
     try {
@@ -72,16 +74,12 @@
     } else {
       radioGrid.innerHTML = `
         <label class="radio-card">
-          <input type="radio" name="contact_method" value="チャットで調整して直接手渡し" checked />
-          <span>チャットで調整して直接手渡し</span>
-        </label>
-        <label class="radio-card">
-          <input type="radio" name="contact_method" value="施設窓口での受け取り" />
+          <input type="radio" name="contact_method" value="施設窓口での受け取り" checked />
           <span>施設窓口での受け取り</span>
         </label>
         <label class="radio-card">
-          <input type="radio" name="contact_method" value="チャットで相談して決める" />
-          <span>チャットで相談して決める</span>
+          <input type="radio" name="contact_method" value="チャットで相談" />
+          <span>チャットで相談</span>
         </label>
       `;
     }
@@ -198,7 +196,7 @@
     if (chatPanel) chatPanel.style.display = "block";
 
     const statusMap = {
-      PENDING: "申請受付中（本人確認・受理番号確認中）",
+      PENDING: "申請受付中（本人確認・受け取り調整中）",
       APPROVED: "承認済み（受け渡し・窓口受け取り調整中）",
       COMPLETED: "返却完了",
       REJECTED: "見送り（特徴不一致のため拒否）"
@@ -207,19 +205,29 @@
 
     const methodText = req.contact_method || req.contactMethod || "";
     const isPolicePickup = methodText.includes("交番") || methodText.includes("警察署");
+    const isFacilityPickup = methodText.includes("施設窓口");
     const isClosedState = req.status === "COMPLETED" || req.status === "REJECTED";
 
-    // 交番・警察署受け取り時の案内ガイド（見送り時は非表示）
-    const policeGuideHtml =
-      isPolicePickup && req.status !== "REJECTED"
-        ? `
+    let guideHtml = "";
+    if (req.status !== "REJECTED") {
+      if (isPolicePickup) {
+        guideHtml = `
           <div style="margin-top:10px;padding:10px 12px;background:#fffbeb;border:1px solid #f59e0b;border-radius:8px;color:#78350f;font-size:12.5px;line-height:1.6;">
             <strong>🚔 交番・警察署での受け取り手順：</strong><br>
             1. 登録者からチャットで<strong>遺失物受理番号</strong>（控えている場合）を受け取ります。<br>
             2. <strong>本人確認書類（免許証・学生証など）</strong>を持参し、記載の交番・警察署の窓口で受け取ってください。<br>
             3. 受け取り後、チャットで報告して「受け取り完了にする」を押してください。
-          </div>`
-        : "";
+          </div>`;
+      } else if (isFacilityPickup) {
+        guideHtml = `
+          <div style="margin-top:10px;padding:10px 12px;background:#f0f9ff;border:1px solid #7dd3fc;border-radius:8px;color:#0c4a6e;font-size:12.5px;line-height:1.6;">
+            <strong>🏢 施設窓口での受け取り手順：</strong><br>
+            1. チャットで預け先の施設窓口（駅窓口・大学事務局・店舗インフォメーション等）を確認します。<br>
+            2. <strong>本人確認書類（学生証・免許証など）</strong>を持参し、窓口で受け取ってください。<br>
+            3. 受け取り後、「受け取り完了にする」を押してください。
+          </div>`;
+      }
+    }
 
     // 登録者（拾得者）向け：承認 / 見送り / 完了ボタン
     let actionButtonsHtml = "";
@@ -234,7 +242,7 @@
 
         const completeBtn = `
           <button type="button" id="markCompleteBtn" style="height:36px;padding:0 16px;background:#0d9488;color:#fff;border:none;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;">
-            ${isPolicePickup ? "交番・警察署で受け取り完了にする" : "受け渡し完了にする（解決済みにする）"}
+            ${isPolicePickup ? "交番・警察署で受け取り完了にする" : isFacilityPickup ? "施設窓口で受け取り完了にする" : "受け渡し完了にする（解決済みにする）"}
           </button>`;
 
         const rejectBtn = `
@@ -248,18 +256,18 @@
             ${completeBtn}
             ${rejectBtn}
           </div>`;
-      } else if (isPolicePickup) {
-        // 交番受け取りの場合は申請者（落とし主）側からも完了報告可能
+      } else if (isPolicePickup || isFacilityPickup) {
+        // 交番・施設窓口受け取りの場合は申請者（落とし主）側からも完了報告可能
         actionButtonsHtml = `
           <div style="margin-top:12px;">
             <button type="button" id="markCompleteBtn" style="height:36px;padding:0 16px;background:#0d9488;color:#fff;border:none;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;">
-              交番・警察署で受け取り完了にする
+              ${isPolicePickup ? "交番・警察署で受け取り完了にする" : "施設窓口で受け取り完了にする"}
             </button>
           </div>`;
       }
     }
 
-    const autoDeleteMinutes = item?.auto_delete_minutes || 10;
+    const autoDeleteMinutes = item?.auto_delete_minutes || 1440;
     const statusNoticeHtml =
       req.status === "COMPLETED"
         ? `<p style="margin-top:10px;padding:8px 12px;background:#f0fdf4;border:1px solid #86efac;border-radius:8px;color:#166534;font-size:12.5px;font-weight:700;">
@@ -276,9 +284,9 @@
         <strong>【返却申請の内容】</strong>（ステータス：${escapeHtml(statusLabel)}）<br>
         ・受け取り方法：${escapeHtml(methodText)}<br>
         ・希望日時／予定日：${escapeHtml(req.preferred_datetime || req.preferredDatetime || "未指定")}<br>
-        ・受け取り場所／交番：${escapeHtml(req.preferred_location || req.preferredLocation || "未指定")}<br>
+        ・受け取り場所／窓口：${escapeHtml(req.preferred_location || req.preferredLocation || "未指定")}<br>
         ・本人確認の特徴：${escapeHtml(req.proof_message || req.message)}
-        ${policeGuideHtml}
+        ${guideHtml}
         ${actionButtonsHtml}
         ${statusNoticeHtml}
       `;
@@ -312,9 +320,15 @@
     }
 
     fetchChatMessages();
+
+    // 5秒ごとに最新メッセージを自動取得
+    if (chatPollingTimer) clearInterval(chatPollingTimer);
+    chatPollingTimer = setInterval(() => {
+      fetchChatMessages(true);
+    }, 5000);
   }
 
-  async function fetchChatMessages() {
+  async function fetchChatMessages(isBackground = false) {
     const listEl = document.getElementById("chat-messages-list");
     if (!listEl || !activeRequestId) return;
 
@@ -325,8 +339,13 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const messages = await res.json();
 
+      if (isBackground && messages.length === lastRenderedMessageCount) {
+        return;
+      }
+      lastRenderedMessageCount = messages.length;
+
       if (messages.length === 0) {
-        listEl.innerHTML = '<p style="font-size:13px;color:#64748b;margin:0;">まだメッセージはありません。受理番号や受け取り予定日などの連絡を送信できます。</p>';
+        listEl.innerHTML = '<p style="font-size:13px;color:#64748b;margin:0;">まだメッセージはありません。窓口の場所や受け取り予定日などの連絡を送信できます。</p>';
         return;
       }
 
@@ -356,7 +375,9 @@
         .join("");
       listEl.scrollTop = listEl.scrollHeight;
     } catch (err) {
-      console.error("メッセージ取得エラー:", err);
+      if (!isBackground) {
+        console.error("メッセージ取得エラー:", err);
+      }
     }
   }
 
@@ -411,6 +432,7 @@
 
           const created = await res.json();
           activeRequestId = Number(created.request_id);
+          lastRenderedMessageCount = -1;
           showChatBoard(created, false);
         } catch (err) {
           console.error(err);
@@ -446,7 +468,7 @@
           );
           if (res.ok) {
             input.value = "";
-            await fetchChatMessages();
+            await fetchChatMessages(false);
           }
         } finally {
           input.disabled = false;
