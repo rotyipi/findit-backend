@@ -5,6 +5,7 @@ import base64
 import mimetypes
 import unicodedata
 import math
+import urllib.request
 from difflib import SequenceMatcher
 from typing import List, Optional
 
@@ -16,9 +17,6 @@ from google import genai
 from google.genai import types
 
 load_dotenv()
-
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 GEMINI_MODEL = "gemini-2.5-flash"
 
@@ -33,6 +31,14 @@ ALLOWED_CATEGORIES = [
     "衣類・アクセサリー",
     "その他",
 ]
+
+
+def _get_client() -> Optional[genai.Client]:
+    """環境変数からAPIキーを取得してGeminiクライアントを返す"""
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        return None
+    return genai.Client(api_key=api_key)
 
 
 class MatchEvaluation(BaseModel):
@@ -65,6 +71,7 @@ class MessageModerationResult(BaseModel):
 
 def analyze_item_image(image_bytes: bytes, mime_type: str = "image/jpeg") -> dict:
     """アップロード画像から名称・カテゴリ・色・特徴をAI自動抽出"""
+    client = _get_client()
     if not client:
         return {
             "name": "",
@@ -103,7 +110,7 @@ def analyze_item_image(image_bytes: bytes, mime_type: str = "image/jpeg") -> dic
             "description": parsed.description[:300],
         }
     except Exception as e:
-        print(f"[IMAGE AUTOFILL ERROR] {e}")
+        print(f"[IMAGE AUTOFILL ERROR] {type(e).__name__}: {e}")
         return {
             "name": "",
             "category": "その他",
@@ -138,6 +145,7 @@ def check_message_safety(message_text: str) -> tuple[bool, str]:
             return False, reason
 
     # 2. Gemini による文脈判定（利用可能な場合）
+    client = _get_client()
     if client:
         try:
             prompt = f"""
@@ -170,12 +178,12 @@ def check_message_safety(message_text: str) -> tuple[bool, str]:
             if res.is_inappropriate:
                 return False, res.reason or "不適切な内容が含まれているため送信できません。"
         except Exception as e:
-            print(f"[MODERATION FALLBACK] {e}")
+            print(f"[MODERATION FALLBACK] {type(e).__name__}: {e}")
 
     return True, ""
 
 
-def extract_hsv_features(image_bytes: bytes) -> str:
+def extract_hsv_features(image_bytes: bytes) -> Optional[str]:
     """フォールバックおよび画像特徴保存用のHSVヒストグラム抽出"""
     np_arr = np.frombuffer(image_bytes, np.uint8)
     img = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
@@ -188,10 +196,19 @@ def extract_hsv_features(image_bytes: bytes) -> str:
     return json.dumps(hist.tolist())
 
 
+def _format_dt(dt_val) -> str:
+    """datetime型・文字列型のどちらが渡されても安全にISO文字列へ変換する"""
+    if hasattr(dt_val, "isoformat"):
+        return dt_val.isoformat()
+    return str(dt_val or "不明")
+
+
 def _load_image_part(image_path: Optional[str]):
+    """Data URI・HTTP(S) URL・ローカルファイルパスのすべてに対応してPartを生成する"""
     if not image_path:
         return None
 
+    # 1. Data URI (Base64)
     if image_path.startswith("data:"):
         try:
             header, b64_data = image_path.split(",", 1)
@@ -202,18 +219,39 @@ def _load_image_part(image_path: Optional[str]):
             print(f"[IMAGE DECODE ERROR] {e}")
             return None
 
-    if os.path.exists(image_path):
-        mime_type, _ = mimetypes.guess_type(image_path)
-        if not mime_type:
-            mime_type = "image/jpeg"
-        with open(image_path, "rb") as f:
-            data = f.read()
-        return types.Part.from_bytes(data=data, mime_type=mime_type)
+    # 2. HTTP / HTTPS URL（Cloudinaryなどのクラウドストレージ保存時）
+    if image_path.startswith("http://") or image_path.startswith("https://"):
+        try:
+            req = urllib.request.Request(
+                image_path,
+                headers={"User-Agent": "Mozilla/5.0"},
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = resp.read()
+                mime_type = resp.headers.get_content_type() or "image/jpeg"
+            return types.Part.from_bytes(data=data, mime_type=mime_type)
+        except Exception as e:
+            print(f"[IMAGE URL FETCH ERROR] ({image_path}): {e}")
+            return None
+
+    # 3. ローカルファイルパス（先頭スラッシュの有無も吸収）
+    local_path = image_path if os.path.exists(image_path) else image_path.lstrip("/")
+    if os.path.exists(local_path):
+        try:
+            mime_type, _ = mimetypes.guess_type(local_path)
+            if not mime_type:
+                mime_type = "image/jpeg"
+            with open(local_path, "rb") as f:
+                data = f.read()
+            return types.Part.from_bytes(data=data, mime_type=mime_type)
+        except Exception as e:
+            print(f"[IMAGE FILE READ ERROR] ({local_path}): {e}")
+            return None
 
     return None
 
 
-def _calculate_match_with_gemini(lost, found):
+def _calculate_match_with_gemini(client: genai.Client, lost, found):
     lost_img_part = _load_image_part(getattr(lost, "image_path", None))
     found_img_part = _load_image_part(getattr(found, "image_path", None))
 
@@ -232,19 +270,19 @@ def _calculate_match_with_gemini(lost, found):
 【落し物（LOST）】
 - 名称: {lost.name}
 - カテゴリ: {lost.category}
-- 色: {lost.color or "未指定"}
-- 特徴・説明: {lost.description or "なし"}
-- 紛失日時: {lost.event_datetime.isoformat()}
-- 紛失場所: {lost.location}
+- 色: {getattr(lost, "color", None) or "未指定"}
+- 特徴・説明: {getattr(lost, "description", None) or "なし"}
+- 紛失日時: {_format_dt(getattr(lost, "event_datetime", None))}
+- 紛失場所: {getattr(lost, "location", None) or "未指定"}
 - 画像の有無: {"あり（添付画像を参照）" if lost_img_part else "なし"}
 
 【拾得物（FOUND）】
 - 名称: {found.name}
 - カテゴリ: {found.category}
-- 色: {found.color or "未指定"}
-- 特徴・説明: {found.description or "なし"}
-- 拾得日時: {found.event_datetime.isoformat()}
-- 拾得場所: {found.location}
+- 色: {getattr(found, "color", None) or "未指定"}
+- 特徴・説明: {getattr(found, "description", None) or "なし"}
+- 拾得日時: {_format_dt(getattr(found, "event_datetime", None))}
+- 拾得場所: {getattr(found, "location", None) or "未指定"}
 - 画像の有無: {"あり（添付画像を参照）" if found_img_part else "なし"}
 """
 
@@ -291,7 +329,7 @@ def _calculate_match_fallback(lost, found, lost_feat=None, found_feat=None):
     im_score = 0.0
     has_img = bool(
         lost_feat and found_feat and
-        lost_feat.embedding_json and found_feat.embedding_json
+        getattr(lost_feat, "embedding_json", None) and getattr(found_feat, "embedding_json", None)
     )
 
     if has_img:
@@ -306,22 +344,25 @@ def _calculate_match_fallback(lost, found, lost_feat=None, found_feat=None):
     found_color = _normalize_text(getattr(found, "color", ""))
     color_score = 1.0 if (lost_color and found_color and (lost_color in found_color or found_color in lost_color)) else 0.0
 
-    diff_hours = (found.event_datetime - lost.event_datetime).total_seconds() / 3600.0
     date_score = 0.0
-    if -6.0 <= diff_hours < 0:
-        date_score = 0.85 if diff_hours >= -2.0 else 0.6
-    elif 0 <= diff_hours <= 24:
-        date_score = 1.0
-    elif 24 < diff_hours <= 72:
-        date_score = 0.7
-    elif 72 < diff_hours <= 168:
-        date_score = 0.3
+    try:
+        diff_hours = (found.event_datetime - lost.event_datetime).total_seconds() / 3600.0
+        if -6.0 <= diff_hours < 0:
+            date_score = 0.85 if diff_hours >= -2.0 else 0.6
+        elif 0 <= diff_hours <= 24:
+            date_score = 1.0
+        elif 24 < diff_hours <= 72:
+            date_score = 0.7
+        elif 72 < diff_hours <= 168:
+            date_score = 0.3
+    except Exception:
+        date_score = 0.0
 
     loc_score = 0.0
     dist_m = None
     has_coords = (
-        lost.latitude is not None and lost.longitude is not None and
-        found.latitude is not None and found.longitude is not None
+        getattr(lost, "latitude", None) is not None and getattr(lost, "longitude", None) is not None and
+        getattr(found, "latitude", None) is not None and getattr(found, "longitude", None) is not None
     )
 
     if has_coords:
@@ -339,8 +380,8 @@ def _calculate_match_fallback(lost, found, lost_feat=None, found_feat=None):
         if lost_loc and found_loc and (lost_loc in found_loc or found_loc in lost_loc):
             loc_score = 1.0
 
-    lost_full = _normalize_text(f"{lost.name} {lost.description or ''}")
-    found_full = _normalize_text(f"{found.name} {found.description or ''}")
+    lost_full = _normalize_text(f"{lost.name} {getattr(lost, 'description', '') or ''}")
+    found_full = _normalize_text(f"{found.name} {getattr(found, 'description', '') or ''}")
     text_score = SequenceMatcher(None, lost_full, found_full).ratio() if (lost_full and found_full) else 0.0
 
     weights = [0.40, 0.15, 0.15, 0.10, 0.10, 0.10] if has_img else [0.00, 0.30, 0.25, 0.15, 0.15, 0.15]
@@ -368,10 +409,13 @@ def _calculate_match_fallback(lost, found, lost_feat=None, found_feat=None):
 
 def calculate_match(lost, found, lost_feat=None, found_feat=None):
     """Gemini API 優先で照合し、エラー・レート制限時はローカル判定へ自動フォールバック"""
-    if client:
-        try:
-            return _calculate_match_with_gemini(lost, found)
-        except Exception as e:
-            print(f"[GEMINI MATCH FALLBACK] {e}")
+    client = _get_client()
+    if not client:
+        print("[GEMINI MATCH SKIPPED] GEMINI_API_KEY is not set.")
+        return _calculate_match_fallback(lost, found, lost_feat, found_feat)
 
-    return _calculate_match_fallback(lost, found, lost_feat, found_feat)
+    try:
+        return _calculate_match_with_gemini(client, lost, found)
+    except Exception as e:
+        print(f"[GEMINI MATCH FALLBACK] {type(e).__name__}: {e}")
+        return _calculate_match_fallback(lost, found, lost_feat, found_feat)
