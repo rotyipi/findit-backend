@@ -800,6 +800,26 @@ def search_items(
 # -----------------------------
 # マッチング結果取得 ＆ 再照合
 # -----------------------------
+FALLBACK_REASON_KEYWORDS = (
+    "場所が近接",
+    "発生日時が近接",
+    "カテゴリ一致",
+    "色の類似",
+    "場所エリアが一致",
+    "画像の色味・特徴が類似",
+    "名称・特徴のテキスト類似度",
+)
+
+
+def _has_fallback_matches(matches: list) -> bool:
+    """保存済みのマッチング結果にローカルフォールバック判定が含まれているか確認する"""
+    for m in matches:
+        reason_str = m.match_reason or ""
+        if any(kw in reason_str for kw in FALLBACK_REASON_KEYWORDS):
+            return True
+    return False
+
+
 @app.post("/api/v1/items/{item_identifier}/matches/recalculate")
 def recalculate_item_matches(item_identifier: str, db: Session = Depends(get_db)):
     target = find_item_by_identifier(db, item_identifier)
@@ -807,11 +827,15 @@ def recalculate_item_matches(item_identifier: str, db: Session = Depends(get_db)
         raise HTTPException(status_code=404, detail="対象のアイテムが見つかりません")
 
     run_matching_for_item(db, target)
-    return get_item_matches(item_identifier, db)
+    return get_item_matches(item_identifier, force_recheck=False, db=db)
 
 
 @app.get("/api/v1/items/{item_identifier}/matches")
-def get_item_matches(item_identifier: str, db: Session = Depends(get_db)):
+def get_item_matches(
+    item_identifier: str,
+    force_recheck: bool = True,
+    db: Session = Depends(get_db),
+):
     target = find_item_by_identifier(db, item_identifier)
     if not target:
         raise HTTPException(status_code=404, detail="対象のアイテムが見つかりません")
@@ -831,7 +855,8 @@ def get_item_matches(item_identifier: str, db: Session = Depends(get_db)):
             .all()
         )
 
-    if not matches:
+    # 候補が0件、または過去のローカルフォールバック判定が残っている場合はGeminiで再照合する
+    if force_recheck and (not matches or _has_fallback_matches(matches)):
         run_matching_for_item(db, target)
         if target.item_type == "LOST":
             matches = (
