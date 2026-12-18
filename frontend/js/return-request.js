@@ -55,6 +55,53 @@
     return /財布|身分証|免許証|マイナンバー|パスポート|学生証|保険証/.test(cat + name);
   }
 
+  function buildAiVerifyBadgeHtml(req, isOwner, isChatMethod) {
+    if (!isOwner || !isChatMethod) return "";
+
+    const score = req.ai_verify_score;
+    const verdict = req.ai_verify_verdict;
+    const reason = req.ai_verify_reason;
+
+    if (score === null || score === undefined) {
+      if (reason) {
+        return `
+          <div style="margin:8px 0;padding:8px 12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;color:#475569;font-size:12.5px;">
+            <strong>🤖 AI本人確認補助：</strong>${escapeHtml(reason)}
+          </div>`;
+      }
+      return "";
+    }
+
+    const numScore = Number(score);
+    let bg = "#fffbeb";
+    let border = "#fde68a";
+    let textColor = "#92400e";
+    let badgeText = "要確認";
+
+    if (verdict === "HIGH" || numScore >= 75) {
+      bg = "#f0fdf4";
+      border = "#86efac";
+      textColor = "#166534";
+      badgeText = "一致度高";
+    } else if (verdict === "LOW" || numScore < 40) {
+      bg = "#fef2f2";
+      border = "#fca5a5";
+      textColor = "#b91c1c";
+      badgeText = "不一致の可能性";
+    }
+
+    return `
+      <div style="margin:8px 0;padding:10px 12px;background:${bg};border:1px solid ${border};border-radius:8px;color:${textColor};font-size:12.5px;line-height:1.5;">
+        <div style="font-weight:800;margin-bottom:2px;">
+          🤖 AI本人確認補助：${badgeText}（一致度 ${escapeHtml(numScore)}%）
+        </div>
+        ${reason ? `<div>${escapeHtml(reason)}</div>` : ""}
+        <div style="margin-top:4px;font-size:11px;opacity:0.85;">
+          ※AIによる参考判定です。最終的な承認・見送りはチャットの内容も含めてご判断ください。
+        </div>
+      </div>`;
+  }
+
   function bindMethodRadioEvents() {
     const radios = document.querySelectorAll('input[name="contact_method"]');
     const facilityGroup = document.getElementById("facility-location-group");
@@ -355,6 +402,8 @@
     const policeStationName =
       item?.police_station || req.preferred_location || req.preferredLocation || "チャットで相談して決定";
 
+    const aiVerifyBadgeHtml = buildAiVerifyBadgeHtml(req, isOwner, isChatMethod);
+
     const trustBadgeHtml = isOwner && isChatMethod
       ? req.has_prior_lost_report
         ? `<div style="margin:8px 0;padding:8px 12px;background:#f0fdf4;border:1px solid #86efac;border-radius:8px;color:#166534;font-size:12.5px;font-weight:700;">
@@ -453,6 +502,7 @@
         ・希望日時／予定日：${escapeHtml(req.preferred_datetime || req.preferredDatetime || "未指定")}<br>
         ・施設窓口／受け渡し候補：${escapeHtml(policeStationName)}<br>
         ・${proofTitle}：<span style="background:#fef9c3;padding:2px 6px;border-radius:4px;font-weight:700;">${escapeHtml(req.proof_message || req.message)}</span>
+        ${aiVerifyBadgeHtml}
         ${trustBadgeHtml}
         ${actionButtonsHtml}
         ${statusNoticeHtml}

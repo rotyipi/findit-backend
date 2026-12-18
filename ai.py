@@ -5,6 +5,7 @@ import base64
 import mimetypes
 import unicodedata
 import math
+import time
 import urllib.request
 from difflib import SequenceMatcher
 from typing import List, Optional
@@ -18,7 +19,12 @@ from google.genai import types
 
 load_dotenv()
 
-GEMINI_MODEL = "gemini-2.5-flash"
+# 優先順に並べる（上が混雑503のとき自動的に次のモデルへ切り替える）
+GEMINI_MODELS = [
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash-lite",
+    "gemini-3-flash-preview",
+]
 
 ALLOWED_CATEGORIES = [
     "財布",
@@ -39,6 +45,32 @@ def _get_client() -> Optional[genai.Client]:
     if not api_key:
         return None
     return genai.Client(api_key=api_key)
+
+
+def _generate_with_retry(client: genai.Client, contents, config: types.GenerateContentConfig):
+    """503混雑・429一時制限時にリトライおよび別モデルへの自動切り替えを行う"""
+    last_error = None
+    for model_name in GEMINI_MODELS:
+        for attempt in range(2):
+            try:
+                return client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=config,
+                )
+            except Exception as e:
+                last_error = e
+                err_str = str(e)
+                # 503(混雑) や 429(一時制限) なら少し待ってリトライ、だめなら次のモデルへ
+                if "503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str:
+                    print(f"[GEMINI RETRY] model={model_name} attempt={attempt + 1} err={err_str[:120]}")
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                # 404(モデル未対応) の場合はすぐ次のモデルへ
+                if "404" in err_str or "NOT_FOUND" in err_str:
+                    break
+                raise e
+    raise last_error
 
 
 class MatchEvaluation(BaseModel):
@@ -69,6 +101,12 @@ class MessageModerationResult(BaseModel):
     )
 
 
+class OwnershipVerifyResult(BaseModel):
+    score: int = Field(description="申請内容が持ち主本人のものである可能性（0〜100の整数）")
+    verdict: str = Field(description="HIGH（一致度高）/ MEDIUM（要確認）/ LOW（不一致の可能性）のいずれか")
+    reason: str = Field(description="拾得者向けの簡潔な判定根拠（日本語1〜2文。非公開メモの具体的な文言はそのままオウム返ししない）")
+
+
 def analyze_item_image(image_bytes: bytes, mime_type: str = "image/jpeg") -> dict:
     """アップロード画像から名称・カテゴリ・色・特徴をAI自動抽出"""
     client = _get_client()
@@ -92,8 +130,8 @@ def analyze_item_image(image_bytes: bytes, mime_type: str = "image/jpeg") -> dic
 - color は代表的な日本語の色名（10文字以内）にすること。
 - description は外見の特徴（素材、形状、ロゴの有無など）を簡潔にまとめること（個人情報は含めない）。
 """
-        response = client.models.generate_content(
-            model=GEMINI_MODEL,
+        response = _generate_with_retry(
+            client,
             contents=[img_part, prompt],
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
@@ -165,8 +203,8 @@ def check_message_safety(message_text: str) -> tuple[bool, str]:
 対象メッセージ：
 「{text}」
 """
-            response = client.models.generate_content(
-                model=GEMINI_MODEL,
+            response = _generate_with_retry(
+                client,
                 contents=[prompt],
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
@@ -181,6 +219,62 @@ def check_message_safety(message_text: str) -> tuple[bool, str]:
             print(f"[MODERATION FALLBACK] {type(e).__name__}: {e}")
 
     return True, ""
+
+
+def verify_ownership_proof(
+    item_name: str,
+    description: Optional[str],
+    secret_note: Optional[str],
+    proof_message: str,
+) -> tuple[Optional[int], Optional[str], Optional[str]]:
+    """
+    拾得者の非公開メモ(secret_note)と申請者の本人確認メッセージ(proof_message)を照合する。
+    戻り値: (score, verdict, reason)
+    """
+    if not secret_note or not secret_note.strip():
+        return None, None, "拾得者の非公開メモが未登録のため、AI本人確認はスキップされました。"
+
+    client = _get_client()
+    if not client:
+        return None, None, None
+
+    try:
+        prompt = f"""
+あなたは遺失物管理アプリの本人確認補助AIです。
+【拾得者の非公開メモ（持ち主しか知り得ない情報）】と【申請者の回答】を照合し、
+申請者が本物の持ち主である可能性を評価してください。
+
+【ルール】
+- 表記ゆれや言い換え（例：「学生証」と「大学のIDカード」「黒の財布」と「ブラックのウォレット」）は柔軟に一致とみなす。
+- 非公開メモの具体的な内容と矛盾する場合や、誰でも言えそうな曖昧な回答（「大切にしているものです」等）は score を低くする。
+- verdict は score >= 75 なら "HIGH"、40〜74 なら "MEDIUM"、39以下なら "LOW" にする。
+- reason は拾得者が承認/却下を判断するための簡潔なヒントにする（100文字以内）。
+
+【対象アイテム】
+- 名称: {item_name}
+- 公開説明: {description or "なし"}
+
+【拾得者の非公開メモ（極秘）】
+{secret_note}
+
+【申請者の本人確認メッセージ】
+{proof_message}
+"""
+        response = _generate_with_retry(
+            client,
+            contents=[prompt],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=OwnershipVerifyResult,
+                temperature=0.1,
+            ),
+        )
+        res = OwnershipVerifyResult.model_validate_json(response.text)
+        score = max(0, min(100, int(res.score)))
+        return score, res.verdict, res.reason
+    except Exception as e:
+        print(f"[OWNERSHIP VERIFY FALLBACK] {type(e).__name__}: {e}")
+        return None, None, None
 
 
 def extract_hsv_features(image_bytes: bytes) -> Optional[str]:
@@ -293,8 +387,8 @@ def _calculate_match_with_gemini(client: genai.Client, lost, found):
         contents.append(found_img_part)
     contents.append(prompt)
 
-    response = client.models.generate_content(
-        model=GEMINI_MODEL,
+    response = _generate_with_retry(
+        client,
         contents=contents,
         config=types.GenerateContentConfig(
             response_mime_type="application/json",

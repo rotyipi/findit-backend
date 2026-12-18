@@ -1,4 +1,4 @@
-from sqlalchemy import Column, BigInteger, String, Text, DateTime, ForeignKey, Boolean, Numeric
+from sqlalchemy import Column, BigInteger, Integer, String, Text, DateTime, ForeignKey, Boolean, Numeric
 from sqlalchemy.orm import relationship
 from datetime import datetime
 from database import Base
@@ -97,6 +97,9 @@ class ReturnRequest(Base):
     preferred_datetime = Column(String(100), nullable=True)
     preferred_location = Column(String(150), nullable=True)
     proof_message = Column(Text, nullable=False)
+    ai_verify_score = Column(Integer, nullable=True)
+    ai_verify_verdict = Column(String(20), nullable=True)
+    ai_verify_reason = Column(Text, nullable=True)
     status = Column(String(20), default="PENDING", nullable=False)  # PENDING / APPROVED / COMPLETED / REJECTED / BLOCKED
     blocked_by_user_id = Column(BigInteger, nullable=True)
     block_reason = Column(Text, nullable=True)

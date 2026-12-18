@@ -57,6 +57,12 @@ with engine.begin() as conn:
             conn.execute(text("ALTER TABLE return_requests ADD COLUMN blocked_by_user_id BIGINT NULL AFTER status"))
         if "block_reason" not in rr_cols:
             conn.execute(text("ALTER TABLE return_requests ADD COLUMN block_reason TEXT NULL AFTER blocked_by_user_id"))
+        if "ai_verify_score" not in rr_cols:
+            conn.execute(text("ALTER TABLE return_requests ADD COLUMN ai_verify_score INT NULL AFTER proof_message"))
+        if "ai_verify_verdict" not in rr_cols:
+            conn.execute(text("ALTER TABLE return_requests ADD COLUMN ai_verify_verdict VARCHAR(20) NULL AFTER ai_verify_score"))
+        if "ai_verify_reason" not in rr_cols:
+            conn.execute(text("ALTER TABLE return_requests ADD COLUMN ai_verify_reason TEXT NULL AFTER ai_verify_verdict"))
 
     if "return_messages" in table_names:
         rm_cols = [col["name"] for col in inspector.get_columns("return_messages")]
@@ -1029,7 +1035,7 @@ def delete_item(
 
 
 # -----------------------------
-# 返却手続き申請 ＆ チャット連携API（厳格なJWTアクセス制御・窓口受け取り任意化・モデレーション付き）
+# 返却手続き申請 ＆ チャット連携API（厳格なJWTアクセス制御・窓口受け取り任意化・モデレーション・AI本人確認補助付き）
 # -----------------------------
 @app.post("/api/v1/items/{item_identifier}/return-requests")
 def create_return_request(
@@ -1086,6 +1092,15 @@ def create_return_request(
             "message": "すでに返却手続きを申請済みです",
         }
 
+    ai_score, ai_verdict, ai_reason = (None, None, None)
+    if is_chat_method:
+        ai_score, ai_verdict, ai_reason = ai.verify_ownership_proof(
+            item_name=item.name,
+            description=item.description,
+            secret_note=item.secret_note,
+            proof_message=clean_message,
+        )
+
     new_req = models.ReturnRequest(
         item_id=item.item_id,
         requester_user_id=current_user.user_id,
@@ -1094,6 +1109,9 @@ def create_return_request(
         preferred_datetime=payload.preferred_datetime,
         preferred_location=payload.preferred_location,
         proof_message=clean_message,
+        ai_verify_score=ai_score,
+        ai_verify_verdict=ai_verdict,
+        ai_verify_reason=ai_reason,
         status="PENDING",
     )
     db.add(new_req)
@@ -1144,6 +1162,7 @@ def get_item_return_requests(
             .first()
         )
 
+        is_owner = int(item.user_id) == int(current_user.user_id)
         results.append({
             "request_id": r.request_id,
             "item_id": r.item_id,
@@ -1156,6 +1175,9 @@ def get_item_return_requests(
             "preferred_datetime": r.preferred_datetime,
             "preferred_location": r.preferred_location,
             "proof_message": r.proof_message,
+            "ai_verify_score": r.ai_verify_score if is_owner else None,
+            "ai_verify_verdict": r.ai_verify_verdict if is_owner else None,
+            "ai_verify_reason": r.ai_verify_reason if is_owner else None,
             "status": r.status,
             "blocked_by_user_id": r.blocked_by_user_id,
             "block_reason": r.block_reason,
