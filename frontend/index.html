@@ -5,6 +5,257 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FIND IT | ホーム</title>
   <link rel="stylesheet" href="css/style.css" />
+  <style>
+    /* 表紙ヒーローセクション（2人の写真を背景全面に） */
+    .cover-hero {
+      position: relative;
+      min-height: 540px;
+      display: flex;
+      align-items: center;
+      background-image: linear-gradient(
+          95deg,
+          rgba(15, 23, 42, 0.82) 0%,
+          rgba(15, 23, 42, 0.52) 52%,
+          rgba(15, 23, 42, 0.18) 100%
+        ),
+        url("images/3054.jpeg");
+      background-size: cover;
+      background-position: center 28%;
+      color: #ffffff;
+      padding: 64px 20px;
+      overflow: hidden;
+    }
+
+    .cover-hero-inner {
+      max-width: 1080px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    .cover-hero .trust-row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+    }
+
+    .cover-hero .trust-badge {
+      background: rgba(255, 255, 255, 0.18);
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      color: #ffffff;
+      backdrop-filter: blur(6px);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .cover-hero h1 {
+      font-size: clamp(32px, 5vw, 52px);
+      line-height: 1.25;
+      margin: 0 0 18px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      text-shadow: 0 2px 14px rgba(0, 0, 0, 0.25);
+    }
+
+    .cover-hero h1 span {
+      color: #7dd3fc;
+    }
+
+    .cover-hero p {
+      max-width: 560px;
+      font-size: 16px;
+      line-height: 1.75;
+      color: rgba(255, 255, 255, 0.94);
+      margin: 0 0 28px;
+      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.25);
+    }
+
+    .cover-hero .hero-buttons {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .cover-hero .btn-secondary {
+      background: rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+      border: 1.5px solid rgba(255, 255, 255, 0.75);
+      backdrop-filter: blur(6px);
+    }
+
+    .cover-hero .btn-secondary:hover {
+      background: rgba(255, 255, 255, 0.28);
+    }
+
+    /* 使い方紹介（写真＋吹き出し）セクション */
+    .story-section {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 64px 20px 24px;
+    }
+
+    .story-card {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 24px;
+      padding: 36px;
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 36px;
+      align-items: center;
+    }
+
+    .story-photo-wrap {
+      position: relative;
+    }
+
+    .story-photo {
+      width: 100%;
+      aspect-ratio: 3 / 4;
+      object-fit: cover;
+      object-position: center 40%;
+      border-radius: 18px;
+      box-shadow: 0 14px 32px rgba(15, 23, 42, 0.12);
+      display: block;
+    }
+
+    .speech-bubble {
+      position: relative;
+      background: #ffffff;
+      border: 2px solid #0284c7;
+      border-radius: 18px;
+      padding: 18px 22px;
+      box-shadow: 0 8px 24px rgba(2, 132, 199, 0.1);
+      margin-bottom: 20px;
+    }
+
+    /* PC画面時の左向き三角（吹き出しのしっぽ） */
+    .speech-bubble::before {
+      content: "";
+      position: absolute;
+      left: -14px;
+      top: 32px;
+      border-width: 10px 14px 10px 0;
+      border-style: solid;
+      border-color: transparent #0284c7 transparent transparent;
+    }
+
+    .speech-bubble::after {
+      content: "";
+      position: absolute;
+      left: -10px;
+      top: 34px;
+      border-width: 8px 12px 8px 0;
+      border-style: solid;
+      border-color: transparent #ffffff transparent transparent;
+    }
+
+    .speech-bubble-tag {
+      display: inline-block;
+      background: #e0f2fe;
+      color: #0369a1;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+    }
+
+    .speech-bubble h3 {
+      margin: 0 0 8px;
+      font-size: 20px;
+      color: #0f172a;
+      line-height: 1.4;
+    }
+
+    .speech-bubble p {
+      margin: 0;
+      font-size: 14.5px;
+      color: #475569;
+      line-height: 1.7;
+    }
+
+    .story-points {
+      display: grid;
+      gap: 12px;
+    }
+
+    .story-point-item {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 14px 16px;
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+    }
+
+    .story-point-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: #f0f9ff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+      flex-shrink: 0;
+    }
+
+    .story-point-item strong {
+      display: block;
+      font-size: 14.5px;
+      color: #0f172a;
+      margin-bottom: 2px;
+    }
+
+    .story-point-item p {
+      margin: 0;
+      font-size: 13px;
+      color: #64748b;
+      line-height: 1.5;
+    }
+
+    /* スマホ対応 */
+    @media (max-width: 820px) {
+      .cover-hero {
+        min-height: 440px;
+        background-position: center 22%;
+        background-image: linear-gradient(
+            180deg,
+            rgba(15, 23, 42, 0.45) 0%,
+            rgba(15, 23, 42, 0.85) 100%
+          ),
+          url("images/3054.jpeg");
+      }
+
+      .story-card {
+        grid-template-columns: 1fr;
+        padding: 24px;
+        gap: 24px;
+      }
+
+      .story-photo {
+        max-height: 380px;
+      }
+
+      .speech-bubble::before {
+        left: 32px;
+        top: -14px;
+        border-width: 0 10px 14px 10px;
+        border-color: transparent transparent #0284c7 transparent;
+      }
+
+      .speech-bubble::after {
+        left: 34px;
+        top: -10px;
+        border-width: 0 8px 12px 8px;
+        border-color: transparent transparent #ffffff transparent;
+      }
+    }
+  </style>
 </head>
 <body>
 
@@ -21,55 +272,68 @@
     </div>
   </header>
 
-  <section class="hero">
-    <div class="hero-inner">
-      <div>
-        <div class="trust-row">
-          <span class="trust-badge">✓ メール認証対応</span>
-          <span class="trust-badge">✓ 登録無料</span>
-        </div>
-        <h1>大切なものに、<br><span>もう一度出会える場所。</span></h1>
-        <p>FIND ITは、落とし物をした人と拾った人をつなぐ、落とし物マッチングサービスです。落とし物・拾い物の情報を登録することで、大切な持ち物が本来の持ち主に戻るきっかけを提供します。</p>
-        <div class="hero-buttons" id="heroButtons">
-          <a href="signup.html" class="btn-primary">新規登録はこちら</a>
-          <a href="login.html" class="btn-secondary">ログイン</a>
-        </div>
+  <!-- 表紙ヒーロー（2人が写っている写真） -->
+  <section class="cover-hero">
+    <div class="cover-hero-inner">
+      <div class="trust-row">
+        <span class="trust-badge">✓ AI画像・特徴照合</span>
+        <span class="trust-badge">✓ メール認証対応</span>
+        <span class="trust-badge">✓ 登録無料</span>
+      </div>
+      <h1>大切なものに、<br><span>もう一度出会える場所。</span></h1>
+      <p>FIND ITは、落とし物をした人と拾った人をつなぐ、AI落とし物マッチングサービスです。落とし物・拾い物の情報を登録するだけで、AIが一致する候補を探し出し、安全な返却までサポートします。</p>
+      <div class="hero-buttons" id="heroButtons">
+        <a href="signup.html" class="btn-primary">新規登録はこちら</a>
+        <a href="login.html" class="btn-secondary">ログイン</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- 使い方説明（PC操作中の写真＋吹き出し） -->
+  <section class="story-section">
+    <h2 class="section-title">こんなふうに使えます</h2>
+    <div class="story-card">
+      <div class="story-photo-wrap">
+        <img
+          src="images/IMG_20261110_094816012_HDR.jpg"
+          alt="パソコンでFIND ITを使って落とし物を探す様子"
+          class="story-photo"
+        />
       </div>
 
-      <div class="preview-card">
-        <div class="preview-top">
-          <span class="preview-title">FIND IT の仕組み</span>
-          <span class="verified-pill">大切な物をつなぐ</span>
+      <div>
+        <div class="speech-bubble">
+          <span class="speech-bubble-tag">💡 使い方はとてもカンタン！</span>
+          <h3>「あれ、どこで落としたっけ…？」<br>そんな時はまず FIND IT で検索・登録！</h3>
+          <p>
+            なくした物の特徴や場所を入力しておけば、誰かが拾得物を登録したときにAIが自動で照合。「これかも！」という候補がすぐに見つかります。
+          </p>
         </div>
 
-        <div class="preview-body">
-          <div class="preview-item">
-            <div class="preview-icon">🔍</div>
+        <div class="story-points">
+          <div class="story-point-item">
+            <div class="story-point-icon">🔍</div>
             <div>
-              <strong>落とし物を探す</strong>
-              <p>なくした物の情報を登録して、該当する情報を探します。</p>
+              <strong>AIが画像・特徴から自動マッチング</strong>
+              <p>写真や色、場所、日時をもとに、落とし物と拾得物の一致度をAIが判定します。</p>
             </div>
           </div>
 
-          <div class="preview-item">
-            <div class="preview-icon">🤝</div>
+          <div class="story-point-item">
+            <div class="story-point-icon">🛡️</div>
             <div>
-              <strong>拾い物を登録する</strong>
-              <p>拾った物の情報を登録して、持ち主に届くきっかけを作ります。</p>
+              <strong>本人確認＆AI安全チェックで安心</strong>
+              <p>持ち主しか知らない情報で本人確認を行い、AIの補助判定やチャット監視でトラブルを防ぎます。</p>
             </div>
           </div>
 
-          <div class="preview-item">
-            <div class="preview-icon">📦</div>
+          <div class="story-point-item">
+            <div class="story-point-icon">📦</div>
             <div>
-              <strong>持ち主への返却につなげる</strong>
-              <p>情報を照らし合わせ、大切な物が戻ることを目指します。</p>
+              <strong>窓口受け取り・非対面調整に対応</strong>
+              <p>貴重品は交番・警察署の窓口で確実に受け取り。それ以外はチャットで安全に受け渡しを相談できます。</p>
             </div>
           </div>
-        </div>
-
-        <div class="preview-meta">
-          一人ひとりの思いやりが、落とし物の再会につながります。
         </div>
       </div>
     </div>
